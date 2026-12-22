@@ -156,7 +156,7 @@ export class Windshield {
   material(kind: 'front' | 'side'): THREE.ShaderMaterial {
     return new THREE.ShaderMaterial({
       uniforms: { ...U, ...this.uniforms, uInside: glassInside }, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
-      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, // keep the motion-blur mask
       defines: kind === 'front' ? { FRONT: 1 } : {},
       vertexShader: 'varying vec2 vW; varying vec3 vP,vN,vL; varying vec4 vS; void main(){ vW=uv; vL=position; vec4 w=modelMatrix*vec4(position,1.); vP=w.xyz; vN=normalize(mat3(modelMatrix)*normal); vS=projectionMatrix*viewMatrix*w; gl_Position=vS; }',
       fragmentShader: `varying vec2 vW; varying vec3 vP,vN,vL; varying vec4 vS; ${GLSL_COMMON} uniform sampler2D uWater,uSceneTex; uniform float uWsOn,uFrost,uInside; uniform vec2 uWsPx;

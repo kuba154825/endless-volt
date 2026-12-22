@@ -4,7 +4,9 @@ import { clamp, fbm, hash2, lerp, noise2, rand2, ridged, smooth } from './noise'
 /** Biome weights: 0 meadow, 1 forest, 2 alpine, 3 highland, 4 desert. */
 export interface BiomeMix { w: number[] }
 const ORDER = ['meadow', 'forest', 'alpine', 'highland', 'desert'] as const;
-const SEQ = [0, 1, 2, 1, 3, 0, 4, 3, 2, 1, 0, 2];
+/** 12 of 20 cells are forest: about 60 % of the drive, the rest is shared by the open biomes. */
+const SEQ = [1, 1, 2, 1, 1, 0, 1, 3, 1, 1, 4, 1, 0, 1, 2, 1, 3, 1, 0, 1];
+const STARTS = [0, 3, 8]; // always begin among trees
 const CELL = 5200;
 const mix: BiomeMix = { w: [1, 0, 0, 0, 0] };
 
@@ -16,7 +18,7 @@ export function biomeAt(p: WorldParams, x: number, z: number): BiomeMix {
   if (fixed >= 0) { w[fixed] = 1; return mix; }
   const u = -z / CELL + 0.16 * noise2(x / 2600, z / 2600, p.seed + 77) + 0.35;
   const c = Math.floor(u), f = u - c;
-  const pick = (i: number) => SEQ[(((i + (hash2(1, 2, p.seed) % 12)) % 12) + 12) % 12]!;
+  const pick = (i: number) => SEQ[(((i + STARTS[hash2(1, 2, p.seed) % 3]!) % 20) + 20) % 20]!;
   const t = smooth(0.72, 1, f);
   w[pick(c)]! += 1 - t; w[pick(c + 1)]! += t;
   return mix;
@@ -72,7 +74,7 @@ export function naturalHeight(p: WorldParams, x: number, z: number, D: number, d
       const far = smooth(140, 1500, D);
       if (al > 0.001) h += al * H * (620 * far * ridged(x / 2700, z / 2700, 6, S + 21) + 50 * smooth(60, 420, D) * ridged(x / 640, z / 640, 4, S + 23));
       if (hi > 0.001) h += hi * H * 260 * smooth(200, 2100, D) * (0.35 + fbm(x / 1900, z / 1900, 5, S + 31));
-      if (fo > 0.001) h += fo * H * 190 * smooth(220, 2200, D) * (0.4 + fbm(x / 1700, z / 1700, 4, S + 35));
+      if (fo > 0.001) h += fo * H * (150 * smooth(160, 1500, D) * (0.4 + fbm(x / 1700, z / 1700, 4, S + 35)) + 760 * smooth(1300, 4200, D) * ridged(x / 3100, z / 3100, 6, S + 25) + 16 * smooth(9, 60, D) * (0.5 + noise2(x / 120, z / 120, S + 26)));
       if (me > 0.001) h += me * H * 110 * smooth(300, 2600, D) * (0.4 + fbm(x / 1900, z / 1900, 4, S + 37));
       if (de > 0.001) {
         const m = fbm(x / 900, z / 900, 4, S + 41) * 0.5 + 0.5;

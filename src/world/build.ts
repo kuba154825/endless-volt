@@ -14,7 +14,7 @@ export const S_WRAP = 1536;
 
 export interface TileData { pos: Float32Array; nor: Int8Array; morph: Float32Array; mask: Uint8Array; mask2: Uint8Array; minY: number; maxY: number }
 export interface MeshData { pos: Float32Array; nor: Float32Array; uv: Float32Array; idx: Uint16Array; mask?: Uint8Array; mask2?: Uint8Array }
-export interface RoadData { ox: number; oy: number; oz: number; road: MeshData; verge: MeshData; tunnel: MeshData | null; inst: Float32Array; water: WaterDef[]; tunnels: TunnelDef[] }
+export interface RoadData { ox: number; oy: number; oz: number; road: MeshData; verge: MeshData; kerb: MeshData | null; tunnel: MeshData | null; inst: Float32Array; water: WaterDef[]; tunnels: TunnelDef[] }
 export interface WaterDef { id: number; x: number; y: number; z: number; h: number; sx: number; sz: number; round: boolean }
 export interface TunnelDef { id: number; pts: Float64Array /* x,z,y,h at 5 points */; s0: number; s1: number }
 
@@ -84,8 +84,8 @@ export class Builder {
     if (p.planet !== 'earth' && p.planet !== 'nyx') return 0;
     const w = biomeAt(p, x, z).w;
     const n = fbm(x / 210, z / 210, 3, p.seed + 301) * 0.5 + 0.5;
-    if (p.planet === 'nyx') return smooth(0.42, 0.72, n) * 0.6;
-    const thr = 0.66 * w[0]! + 0.33 * w[1]! + 0.44 * w[2]! + 0.68 * w[3]! + 0.8 * w[4]!;
+    if (p.planet === 'nyx') return smooth(0.5, 0.85, n) * 0.12; // scattered life, never a forest
+    const thr = 0.66 * w[0]! + 0.12 * w[1]! + 0.44 * w[2]! + 0.68 * w[3]! + 0.8 * w[4]!;
     return smooth(thr - 0.07, thr + 0.13, n);
   }
 
@@ -138,6 +138,7 @@ export class Builder {
     const a = gridIndex(rows, out.length, skip, true), b = gridIndex(rows, out.length, skip.subarray(rows * out.length), false, rows * out.length);
     vg.idx = new Uint16Array(a.length + b.length); vg.idx.set(a); vg.idx.set(b, a.length);
 
+    const kerb = this.kerb(i0, feats, ox, oy, oz, sBase);
     this.furniture(i0, feats, ox, oy, oz, inst);
 
     let tunnel: MeshData | null = null;
@@ -156,13 +157,40 @@ export class Builder {
       if (mid < sA || mid >= sB) continue;
       const sh = Math.sin(f.h), ch = Math.cos(f.h);
       if (f.type === 'lake') {
-        const cl = (f.size + 27) * f.side;
-        water.push({ id: f.id, x: f.x + ch * cl, y: f.y - 3.4, z: f.z + sh * cl, h: f.h, sx: f.size * 1.32, sz: f.len * 1.15 * 1.32, round: true });
+        const cl = (f.size + 16) * f.side;
+        water.push({ id: f.id, x: f.x + ch * cl, y: f.y - 4.0, z: f.z + sh * cl, h: f.h, sx: f.size * 1.32, sz: f.len * 1.15 * 1.32, round: true });
       } else if (f.type === 'bridge' && p.planet !== 'mars' && p.planet !== 'moon' && p.biome !== 'desert') {
         water.push({ id: f.id, x: f.x, y: f.y - f.size, z: f.z, h: f.h, sx: 470, sz: f.len * 1.25, round: false });
       }
     }
-    return { ox, oy, oz, road: rd, verge: vg, tunnel, inst: new Float32Array(inst), water, tunnels };
+    return { ox, oy, oz, road: rd, verge: vg, kerb, tunnel, inst: new Float32Array(inst), water, tunnels };
+  }
+
+  /** Which side of the road carries rock faces here: noise along s, per side. */
+  private rocky(s: number, side: number): number {
+    const p = this.p; if (p.planet !== 'earth') return 0;
+    this.t.road.at(s, this.q2); const w = biomeAt(p, this.q2.x, this.q2.z).w;
+    return smooth(0.02, 0.22, noise2(s / 170, side * 37.7, p.seed + 71)) * (w[1]! + 0.8 * w[2]!);
+  }
+  private readonly q2 = newRoadPoint();
+  private hasKerb(s: number, side: number): boolean {
+    const p = this.p; if (p.planet !== 'earth') return false;
+    this.t.road.at(s, this.q2); const w = biomeAt(p, this.q2.x, this.q2.z).w;
+    return w[1]! + w[2]! * 0.6 > 0.45 && rand2(Math.floor(s / 384), side, p.seed + 91) < (side > 0 ? 0.85 : 0.4);
+  }
+  /** Low stone kerb blocks along the asphalt edge. */
+  private kerb(i0: number, feats: Feature[], ox: number, oy: number, oz: number, sBase: number): MeshData | null {
+    const E = this.t.road.halfWidth, c = newRoadPoint(), prof = [[0.06, -0.03], [0.09, 0.105], [0.12, 0.128], [0.33, 0.128], [0.36, 0.10], [0.38, -0.16]] as const, pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = [];
+    for (const side of [-1, 1]) for (let r = 0; r < ROAD_NODES; r += 2) {
+      const s = (i0 + r) * DS; if (!this.hasKerb(s, side) || feats.some(f => (f.type === 'bridge' || f.type === 'tunnel') && s > f.s0 - 6 && s < f.s1 + 2)) continue;
+      const b = pos.length / 3;
+      for (const q of [0, 1]) {
+        this.t.road.at(s + q * 2 * DS, c); const ch = Math.cos(c.h), sh = Math.sin(c.h);
+        for (let k = 0; k < prof.length; k++) { const d = side * (E + prof[k]![0]); pos.push(c.x + ch * d - ox, roadSurface(c, d) + prof[k]![1] - oy, c.z + sh * d - oz); const nx = k < 2 ? -side : k > 3 ? side : 0, ny = k < 2 ? 0.25 : 1, l = Math.hypot(nx, ny); nor.push((nx * ch) / l, ny / l, (nx * sh) / l); uv.push(k * 0.13, c.s - sBase); }
+      }
+      for (let k = 0; k < prof.length - 1; k++) { const a = b + k, d = a + prof.length; if (side > 0) idx.push(a, a + 1, d, a + 1, d + 1, d); else idx.push(a, d, a + 1, a + 1, d, d + 1); }
+    }
+    return idx.length ? { pos: new Float32Array(pos), nor: new Float32Array(nor), uv: new Float32Array(uv), idx: new Uint16Array(idx) } : null;
   }
 
   private tube(f: Feature, sa: number, sb: number, ox: number, oy: number, oz: number, sBase: number): MeshData {
@@ -220,6 +248,9 @@ export class Builder {
             if (hgt > 3.5) put('pier', s, 0, -1.5, 0, 1, 0, hgt);
           }
         }
+        const mid = (f.s0 + f.s1) / 2; if (f.len > 60 && mid >= sA && mid < sB) { road.at(mid, c); put('pylon', mid, 0, 0, 0, 1, Math.atan(c.g)); }
+      } else if (f.type === 'lake') {
+        const mid = (f.s0 + f.s1) / 2; if (earth && mid >= sA && mid < sB) { const r = new Rng(hash2(f.id, 3, p.seed)), n = 4 + Math.floor(r.next() * 6), cl = (f.size + 16) * f.side; for (let k = 0; k < n; k++) { const a = r.next() * 6.28, u = 0.75 * Math.sqrt(r.next()), al = Math.cos(a) * u * f.len, la = cl + Math.sin(a) * u * f.size; out.push(f.x + Math.sin(f.h) * al + Math.cos(f.h) * la - ox, f.y - 4.0 - oy, f.z - Math.cos(f.h) * al + Math.sin(f.h) * la - oz, 0.8 + 0.5 * r.next(), r.next() * 6.28, r.next(), 0, K.boat); } }
       } else if (f.type === 'tunnel') {
         if (f.s0 >= sA && f.s0 < sB) put('portal', f.s0, 0, 0, 0);
         if (f.s1 >= sA && f.s1 < sB) put('portal', f.s1, 0, 0, Math.PI);
@@ -233,7 +264,9 @@ export class Builder {
         const o = side * (E + SHOULDER + 7);
         const drop = q.y - t.query(q.x + Math.cos(q.h) * o, q.z + Math.sin(q.h) * o, 0, info, false).h;
         const nearBridge = inside(s, 'bridge', 34) || inside(s, 'lake', 6) && feats.some(f => f.type === 'lake' && f.side === side && s > f.s0 && s < f.s1);
-        if (drop > 2.6 || nearBridge || (q.k * -side > 1 / 95 && drop > 0.3)) put('rail', s + 2, side * (E + SHOULDER + 0.15), -0.05, side > 0 ? 0 : Math.PI, 1, side > 0 ? Math.atan(q.g) : -Math.atan(q.g));
+        const w = biomeAt(p, q.x, q.z).w, woods = earth ? w[1]! + w[2]! * 0.8 : 0, rock = this.rocky(s, side) > 0.4;
+        const run = woods > 0.45 && !rock && rand2(Math.floor((s + side * 61) / 256), side + 5, p.seed + 17) < (side < 0 ? 0.92 : 0.62);
+        if (drop > 2.6 || nearBridge || run || (q.k * -side > 1 / 95 && drop > 0.3)) put('rail', s + 2, side * (E + 0.78), -0.05, side > 0 ? 0 : Math.PI, 1, side > 0 ? Math.atan(q.g) : -Math.atan(q.g));
       }
     }
     if (p.planet !== 'moon') for (let s = Math.ceil(sA / 48) * 48; s < sB; s += 48) {
@@ -247,6 +280,17 @@ export class Builder {
         const side = q.k > 0 ? -1 : 1;
         put(q.k > 0 ? 'sign_right' : 'sign_left', s, side * (E + SHOULDER + 1.7), 0, side * 0.35, 1, 0, 0, true);
       }
+    }
+    // rock faces, boulders, logs and stumps right beside the road
+    if (earth) for (let s = Math.ceil(sA / 3.2) * 3.2; s < sB; s += 3.2) for (const side of [-1, 1]) {
+      const kx = Math.round(s / 3.2), u = rand2(kx, side, p.seed + 31), v = rand2(kx, side, p.seed + 32), t2 = rand2(kx, side, p.seed + 33);
+      if (inside(s, 'bridge', 12) || inside(s, 'tunnel', 16) || feats.some(f => f.type === 'lake' && f.side === side && s > f.s0 - 30 && s < f.s1 + 30)) continue;
+      const rk = this.rocky(s, side), at = (kind: Kind, d: number, sc: number, sink: number, yaw: number) => { road.at(s, q); const x = q.x + Math.cos(q.h) * side * d, z = q.z + Math.sin(q.h) * side * d, y = t.query(x, z, 0, info, false).h; if (info.waterY > y - 0.3 && info.waterY > -1e8) return; out.push(x - ox, y - sink * sc - oy, z - oz, sc, yaw, t2, 0, K[kind]); };
+      if (rk > 0.05) {
+        if (u < rk * 0.86) at(v < 0.4 ? 'cliff_a' : v < 0.72 ? 'cliff_b' : 'cliff_c', E + SHOULDER + 3.1 + 1.3 * t2, 0.52 + 0.48 * v * rk + 0.22 * t2, 0.55, -q.h + Math.PI / 2 + (t2 - 0.5) * 1.5 + (u > 0.4 ? Math.PI : 0));
+        if (v < rk * 0.75) at(u < 0.5 ? 'cliff_a' : 'cliff_c', E + SHOULDER + 7.4 + 2.6 * t2, 0.85 + 0.75 * u, 0.4, u * 6.28);
+        if (t2 < rk * 0.7) at(v < 0.5 ? 'rock_a' : 'rock_b', E + 1.75 + u * 1.1, 0.35 + 0.55 * v, 0.2, v * 6.28);
+      } else { road.at(s, q); const w = biomeAt(p, q.x, q.z).w; if (u < 0.028 * w[1]!) at('log', E + 5 + 9 * v, 0.7 + 0.5 * t2, 0.1, t2 * 6.28); else if (u < 0.06 * w[1]!) at('stump', E + 4 + 10 * v, 0.7 + 0.6 * t2, 0.1, t2 * 6.28); else if (u < 0.11 * w[1]!) at('boulder', E + 4.5 + 9 * v, 0.35 + 0.5 * t2, 0.35, t2 * 6.28); }
     }
     // info signs, pole lines and buildings
     const cellS = Math.floor(sA / 1024), r = new Rng(hash2(cellS, 7, p.seed));
@@ -277,6 +321,12 @@ export class Builder {
     }
   }
 
+  /** Strip between the road and a lake shore, kept open so that the water is seen. */
+  private lakeView(x: number, z: number): boolean {
+    for (const f of this.t.features(z)) if (f.type === 'lake') { const dx = x - f.x, dz = z - f.z, a = dx * Math.sin(f.h) - dz * Math.cos(f.h), l = (dx * Math.cos(f.h) + dz * Math.sin(f.h)) * f.side; if (Math.abs(a) < f.len * 1.05 && l > 3 && l < 95) return true; }
+    return false;
+  }
+
   /** Trees, bushes and rocks on a jittered grid. Positions are relative to the chunk corner. */
   scatter(x0: number, z0: number): Float32Array {
     const { t, p } = this, info = this.info, out: number[] = [], S = p.seed;
@@ -292,6 +342,7 @@ export class Builder {
       const u = rand2(gx, gz, S + 3), v = rand2(gx, gz, S + 4), tint = rand2(gx, gz, S + 5), rot = rand2(gx, gz, S + 6) * 6.2832;
       const f = this.forest(x, z);
       const w = biomeAt(p, x, z).w;
+      if (this.lakeView(x, z) && u < 0.93) continue;
       let kind: Kind | null = null, scale = 1, clear = 5.5, maxSlope = 0.75, sink = 0.1;
       if (earth) {
         const treeP = f * (0.75 * w[0]! + 0.92 * w[1]! + 0.8 * w[2]! + 0.55 * w[3]!) + 0.012 * w[0]! + 0.02 * w[1]! + 0.01 * w[2]! + 0.006 * w[3]! + 0.012 * w[4]!;
@@ -300,15 +351,15 @@ export class Builder {
           if (w[4]! > 0.5) kind = 'acacia';
           else if (w[2]! > 0.5) kind = a < 0.75 ? 'spruce' : a < 0.9 ? 'pine' : 'birch';
           else if (w[3]! > 0.5) kind = a < 0.55 ? 'pine' : a < 0.8 ? 'birch' : 'spruce';
-          else if (w[1]! > 0.5) kind = a < 0.34 ? 'spruce' : a < 0.52 ? 'oak' : a < 0.68 ? 'maple' : a < 0.84 ? 'birch' : 'pine';
+          else if (w[1]! > 0.5) kind = a < 0.20 ? 'spruce' : a < 0.48 ? 'oak' : a < 0.70 ? 'maple' : a < 0.92 ? 'birch' : 'pine';
           else kind = a < 0.4 ? 'oak' : a < 0.64 ? 'maple' : a < 0.86 ? 'birch' : 'pine';
-          scale = 0.72 + 0.62 * rand2(gx, gz, S + 7);
-          clear = kind === 'oak' || kind === 'maple' ? 7 : 5.5;
+          scale = 0.74 + 0.46 * rand2(gx, gz, S + 7);
+          clear = w[1]! > 0.4 ? 2.5 + 1.2 * tint : kind === 'oak' || kind === 'maple' ? 6 : 4.5; scale *= w[0]! > 0.6 ? 0.8 : 1;
         } else {
           const b = rand2(gx, gz, S + 9);
-          const bushP = 0.05 + 0.2 * f + 0.1 * w[3]! + 0.13 * w[4]!;
+          const bushP = 0.05 + 0.42 * f + 0.1 * w[3]! + 0.13 * w[4]!;
           const rockP = 0.012 + 0.06 * w[2]! + 0.03 * w[3]! + 0.05 * w[4]!;
-          if (b < bushP) { kind = w[4]! > 0.5 ? (v < 0.86 ? 'sage' : 'cactus') : w[3]! > 0.5 ? 'heather' : 'bush'; scale = 0.6 + 0.8 * v; clear = 2.6; }
+          if (b < bushP) { kind = w[4]! > 0.5 ? (v < 0.86 ? 'sage' : 'cactus') : w[3]! > 0.5 ? 'heather' : v < 0.4 ? 'shrub2' : v < 0.75 ? 'shrub' : 'fern'; scale = 0.6 + 0.8 * v; clear = 2.6; }
           else if (b > 1 - rockP) { kind = v < 0.45 ? 'rock_a' : v < 0.85 ? 'rock_b' : 'boulder'; scale = 0.5 + 1.3 * tint * tint; clear = 3.5; maxSlope = 2; sink = 0.25; }
         }
       } else if (nyx) {
@@ -333,6 +384,31 @@ export class Builder {
       if (sl > maxSlope) continue;
       if (kind === 'spruce' && h > 420 + 80 * v) continue; // tree line
       out.push(x - x0, h - sink * scale * (1 + sl), z - z0, scale, rot, tint, 0, K[kind]);
+    }
+    return new Float32Array(out);
+  }
+
+  /** Dense undergrowth beside the road: ferns, shrubs, flowers and tall grass in natural drifts. */
+  under(x0: number, z0: number): Float32Array {
+    const { t, p } = this, info = this.info, S = p.seed + 900, E = t.road.halfWidth, out: number[] = [];
+    if (p.planet !== 'earth' || t.road.nearest(x0 + GRASS / 2, z0 + GRASS / 2, 130, this.rp) > 92) return new Float32Array(0);
+    const step = 1.0 / Math.sqrt(clamp(p.density, 0.3, 1.6)), n = Math.ceil(GRASS / step), gx0 = Math.floor(x0 / step), gz0 = Math.floor(z0 / step);
+    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+      const gx = gx0 + i, gz = gz0 + j, x = (gx + rand2(gx, gz, S)) * step, z = (gz + rand2(gx, gz, S + 1)) * step;
+      if (x < x0 || z < z0 || x >= x0 + GRASS || z >= z0 + GRASS) continue;
+      const w = biomeAt(p, x, z).w, u = rand2(gx, gz, S + 2);
+      const cover = 0.80 * w[1]! + 0.20 * w[0]! + 0.34 * w[2]! + 0.30 * w[3]! + 0.05 * w[4]!; if (u > cover) continue;
+      const d = t.road.nearest(x, z, 46, this.rp); if (d < E + SHOULDER + 0.15 || d > E + 42) continue;
+      const strip = 1 - 0.80 * smooth(E + 9, E + 26, d); if (u > cover * strip) continue;
+      const v = rand2(gx, gz, S + 3), tint = rand2(gx, gz, S + 4), drift = noise2(x / 7, z / 7, S + 5), bloom = noise2(x / 13, z / 13, S + 6), edge = smooth(E + SHOULDER, E + SHOULDER + 2.2, d);
+      let kind: Kind, sc: number; const low = w[1]! > 0.3 && this.lakeView(x, z);
+      if (low && (v > 0.3 || bloom < 0.42)) { kind = v < 0.7 ? 'tallgrass' : 'fern'; sc = 0.28 + 0.2 * tint; }
+      else if (w[4]! > 0.5) { kind = 'sage'; sc = 0.5 + 0.4 * v; }
+      else if (bloom > 0.24 && v < 0.55 && (w[1]! + w[0]! + w[2]!) > 0.5) { kind = bloom > 0.42 || tint < 0.4 ? 'foxglove' : 'umbel'; sc = 0.6 + 0.5 * tint; }
+      else if (w[1]! > 0.4 || w[2]! > 0.5) { kind = drift > 0.06 ? 'fern' : v < 0.30 ? 'shrub' : v < 0.52 ? 'shrub2' : v < 0.70 ? 'ivybush' : v < 0.86 ? 'tallgrass' : 'fern'; sc = (0.62 + 0.62 * tint) * (0.45 + 0.55 * edge); }
+      else { kind = w[3]! > 0.5 && v < 0.6 ? 'heather' : v < 0.72 ? 'tallgrass' : 'shrub'; sc = 0.55 + 0.5 * tint; }
+      let y: number; if (d < E + VERGE - 1) { const q = t.query(x, z, 0, info, false); if (q.tunnel > 0 || q.onBridge || (q.waterY > q.h - 0.1 && q.waterY > -1e8)) continue; y = q.h; } else { t.query(x, z, 0, info, false); if (info.waterY > info.h - 0.2 && info.waterY > -1e8) continue; y = t.meshHeight(x, z); }
+      out.push(x - x0, y - 0.03, z - z0, sc, rand2(gx, gz, S + 7) * 6.2832, tint, 0, K[kind]);
     }
     return new Float32Array(out);
   }

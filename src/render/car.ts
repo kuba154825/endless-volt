@@ -13,6 +13,7 @@ const EXTERIOR = /^(body|door|mirror_[LR]|charge|hub|rim|tyre|wheel|disc|caliper
 const v3 = (a: readonly number[]) => new THREE.Vector3(a[0], a[1], a[2]);
 
 const SHELL: PatchOptions = {
+  steady: true,
   vertPars: 'varying vec3 vLp;', vert: 'vLp=position;', key: 'shell',
   fragPars: 'varying vec3 vLp; uniform float uDirt; float eBead;',
   color: `{ vec2 q=abs(vEvNor.y)>.6?vLp.xz:abs(vEvNor.x)>.5?vLp.zy:vLp.xy; eBead=0.;
@@ -46,6 +47,7 @@ export class CarModel {
   readonly ambient = new THREE.Color('#ff9a4a');
 
   constructor() {
+    for (const m of [this.screens.driver, this.screens.center]) { m.onBeforeCompile = x => { x.fragmentShader = x.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a=0.;'); }; }
     // soft occlusion under the car: shadow maps alone leave it floating on overcast days
     const cs = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 5.5).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, vertexShader: 'varying vec2 q;void main(){q=position.xz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying vec2 q;void main(){vec2 d=abs(q)-vec2(.66,2.0);float r=length(max(d,0.))+min(max(d.x,d.y),0.);float a=smoothstep(.52,-.30,r);gl_FragColor=vec4(0.,0.,0.,a*a*.86);}' }));
     cs.position.y = 0.022; cs.renderOrder = 1; this.root.add(cs);
@@ -65,7 +67,7 @@ export class CarModel {
     const U1 = { uDirt: this.dirt, uCarSnow: this.carSnow };
     const shell: PatchOptions = { ...SHELL, uniforms: U1, fragPars: SHELL.fragPars + 'uniform float uCarSnow;' };
     if (n === 'paint') {
-      m = new THREE.MeshPhysicalMaterial({ color: this.paint.value, metalness: 0.55, roughness: 0.36, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.1 });
+      m = new THREE.MeshPhysicalMaterial({ color: this.paint.value, metalness: 0.72, roughness: 0.27, clearcoat: 1, clearcoatRoughness: 0.015, envMapIntensity: 1.25 });
       m.color = this.paint.value;
     } else {
       m = new THREE.MeshStandardMaterial();
@@ -81,7 +83,7 @@ export class CarModel {
     else {
       // The cabin receives sky light only through its windows
       m.envMapIntensity = n === 'mirror' ? 0.9 : 0.42;
-      patch(m, { key: 'cabin', noFog: true });
+      patch(m, { key: 'cabin', noFog: true, steady: true });
     }
     this.mats.set(key, m);
     return m;
@@ -99,7 +101,7 @@ export class CarModel {
       o.castShadow = !/glass|windscreen|lens|screen|light/.test(name); o.receiveShadow = true;
       if (src.name === 'glass_windscreen') { const ws = top.userData.size ? top : o; swaps.push(() => this.glass(ws, o, r)); }
       else if (src.name === 'glass') { o.userData.side = true; o.renderOrder = 20; }
-      else if (src.name === 'lamp_glass') { o.material = new THREE.MeshStandardMaterial({ color: 0xcfd8dd, transparent: true, opacity: 0.16, roughness: 0.03, metalness: 0.1 }); o.renderOrder = 18; o.castShadow = false; patch(o.material as THREE.MeshStandardMaterial, { key: 'lampglass' }); }
+      else if (src.name === 'lamp_glass') { o.material = new THREE.MeshStandardMaterial({ color: 0xcfd8dd, transparent: true, opacity: 0.16, roughness: 0.03, metalness: 0.1 }); o.renderOrder = 18; o.castShadow = false; patch(o.material as THREE.MeshStandardMaterial, { key: 'lampglass', steady: true }); }
       else if (src.name === 'screen_driver') o.material = this.screens.driver;
       else if (src.name === 'screen_center') o.material = this.screens.center;
       else o.material = this.convert(src, exterior && !/seat|interior/.test(name));
@@ -147,6 +149,7 @@ export class CarModel {
     for (const [i, k] of (['wiper_L', 'wiper_R'] as const).entries()) { this.set(k, Y, -a); const w = this.wipers[i]; if (w) { w.prev = w.angle; w.angle = 0.075 + a; } }
   }
 
+  braking = false;
   update(v: Vehicle, s: CarView, rain: number, snow: number, air: number, g: number, warm: number, indoor: boolean): void {
     for (const [i, tag] of ['FL', 'FR', 'RL', 'RR'].entries()) {
       const w = v.wheels[i]!, h = this.nodes.get('hub_' + tag), r = this.rest.get('hub_' + tag), sp = this.nodes.get('wheel_' + tag);
@@ -162,7 +165,7 @@ export class CarModel {
     const sheltered = indoor ? 0 : 1;
     this.wipe(s.dt, Math.max(rain * sheltered, snow * 0.8 * sheltered));
     this.windshield?.update(s.dt, rain * sheltered, snow * sheltered, Math.abs(v.speed), air, g, warm, this.wipers);
-    const L = s.lights;
+    const L = s.lights; this.braking = s.braking;
     this.emit('led_drl', 5 + 9 * L); this.emit('led_white', 26 * L); this.emit('led_red', 1.2 + 4.5 * L); this.emit('led_brake', s.braking ? 26 : 0.35 * L); this.emit('led_reverse', s.reverse ? 8 : 0);
     this.emit('led_amber', s.indicator !== 0 && s.time % 0.8 < 0.4 ? 14 : 0); this.emit('ambient_light', 0.06 + 0.42 * U.uNight.value);
     for (const l of this.spots) l.intensity = L * 330;

@@ -18,6 +18,13 @@ if (!only.length || only.includes('foliage')) {
   const data = await encodeToKTX2(new Uint8Array(await sharp('blender/textures/foliage.png').png().toBuffer()), { isUASTC: false, qualityLevel: 230, compressionLevel: 2, generateMipmap: true, isPerceptual: true, isSetKTX2SRGBTransferFunc: true, isKTX2File: true, imageDecoder: decode });
   (await import('node:fs')).writeFileSync('public/assets/foliage.ktx2', data); console.log('foliage.ktx2', (data.length / 1024) | 0, 'KB');
 }
+if (!only.length || only.includes('ground')) await Promise.all(['forest', 'moss', 'meadow', 'rock', 'asphalt', 'dirt'].map(async n => {
+  for (const k of ['c', 'n']) {
+    const png = new Uint8Array(await sharp(`blender/textures/ground/${n}_${k}.png`).ensureAlpha().png().toBuffer());
+    const data = await encodeToKTX2(png, k === 'c' ? { isUASTC: false, qualityLevel: 200, compressionLevel: 2, generateMipmap: true, isPerceptual: true, isSetKTX2SRGBTransferFunc: true, isKTX2File: true, imageDecoder: decode } : { isUASTC: false, qualityLevel: 235, compressionLevel: 2, generateMipmap: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: false, isKTX2File: true, imageDecoder: decode });
+    mkdirSync('public/assets/ground', { recursive: true }); (await import('node:fs')).writeFileSync(`public/assets/ground/${n}_${k}.ktx2`, data); console.log('ground', n, k, (data.length / 1024) | 0, 'KB');
+  }
+}));
 for (const f of readdirSync('.tmp/raw').filter(f => f.endsWith('.glb') && (!only.length || only.some(o => f.startsWith(o))))) {
   const doc = await io.read(`.tmp/raw/${f}`);
   if (/_lod[12]/.test(f)) for (const t of doc.getRoot().listTextures()) t.dispose();

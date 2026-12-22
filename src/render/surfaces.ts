@@ -39,16 +39,17 @@ vec3 meadowColor(vec4 b, vec4 n, float canopy){
   return c*(.78+.44*n.a);
 }`;
 
+export const uOrgY = { value: 0 };
 export function terrainMaterial(): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 });
   return patch(m, {
-    key: 'terrain',
+    key: 'terrain', uniforms: { uOrgY },
     vertPars: 'attribute vec2 aMorph; attribute vec4 aMask,aMask2; varying vec4 vMask,vMask2; varying vec3 vLoc;',
     vert: `
       if(aMorph.y>0.){ float md=distance((modelMatrix*vec4(position,1.)).xz,cameraPosition.xz)/aMorph.y; transformed.y+=aMorph.x*smoothstep(1.62,2.12,md); }
       vMask=aMask; vMask2=aMask2; vLoc=position;`,
     fragPars: `varying vec4 vMask,vMask2; varying vec3 vLoc; ${GROUND_GLSL}
-      float tRock,tSnow,tWet; vec2 tBump;`,
+      uniform float uOrgY; float tRock,tSnow,tWet,gA; vec2 tBump,gN;`,
     color: /* glsl */ `
       if(inTunnel(vEvPos)>.5) discard;
       vec2 P=vLoc.xz; float dist=distance(vEvPos,cameraPosition);
@@ -57,8 +58,17 @@ export function terrainMaterial(): THREE.MeshStandardMaterial {
       vec4 nL=texture2D(uNoise,(vEvPos.xz+uOrg)/2048.);
       float near=1.-smoothstep(30.,160.,dist);
       vec4 nn=vec4(mix(n1.r,nL.r,.5),n2.g,n3.b,mix(n1.a,n2.a,.5));
-      vec3 c=meadowColor(vMask,nn,vMask2.a);
-      c*=mix(1.,.62+.76*n3.r,near*.8);
+      float des0=vMask.w; vec3 c=meadowColor(vMask,nn,vMask2.a);
+      // photo-style ground layers, sampled at two unrelated scales so that the tiling never shows
+      gN=vec2(0.); gA=1.;
+      if(uPlanet<.5&&dist<260.){
+        float gr=1.-smoothstep(110.,260.,dist); vec2 u1=P/2.,u2=P.yx/5.12+.37; float mixS=smoothstep(.40,.60,n2.r);
+        float woods=clamp(vMask.x*1.15,0.,1.), moss=smoothstep(.44,.62,n1.a+.25*(n2.a-.5))*woods, litter=woods*(1.-moss*.85);
+        vec4 t1=mix(texture(uGC,vec3(u1,2.)),texture(uGC,vec3(u2,2.)),mixS*.5); vec3 lay=t1.rgb/vec3(.062,.074,.030)*c; gN=texture(uGN,vec3(u1,2.)).rg-.5; gA=texture(uGN,vec3(u1,2.)).b;
+        if(litter>.01){ vec4 f=mix(texture(uGC,vec3(u1,0.)),texture(uGC,vec3(u2,0.)),mixS*.55); vec3 fn=texture(uGN,vec3(u1,0.)).rgb; float k=smoothstep(.28,.62,litter*(.55+.9*f.a)); vec3 fc=f.rgb*seasonMix(vec3(.85,.95,.8),vec3(.82,.9,.78),vec3(1.45,1.12,.82),vec3(.9,.85,.8)); lay=mix(lay,fc,k); gN=mix(gN,(fn.rg-.5)*1.5,k); gA=mix(gA,fn.b,k); }
+        if(moss>.01){ vec4 m=mix(texture(uGC,vec3(P/1.28,1.)),texture(uGC,vec3(u2,1.)),mixS*.5); vec3 mn=texture(uGN,vec3(P/1.28,1.)).rgb; float k=smoothstep(.3,.6,moss*(.6+.7*m.a)); lay=mix(lay,m.rgb*seasonMix(vec3(1.25,1.3,1.),vec3(1.05),vec3(1.05,.9,.8),vec3(.85,.8,.8)),k); gN=mix(gN,(mn.rg-.5)*1.3,k); gA=mix(gA,mn.b,k); }
+        c=mix(c,lay,gr*(1.-.8*des0)); gN*=gr*(1.-smoothstep(40.,150.,dist)); gA=mix(1.,gA,gr);
+      } else c*=mix(1.,.62+.76*n3.r,near*.8);
       c*=.86+.28*n2.r;
       float slope=1.-N0.y;
       float des=vMask.w, alp=vMask.y;
@@ -66,38 +76,39 @@ export function terrainMaterial(): THREE.MeshStandardMaterial {
       // layered rock, projected from the side on cliffs
       vec2 Q=abs(N0.x)>abs(N0.z)?vLoc.zy:vLoc.xy; float yy=vEvPos.y;
       float sd=smoothstep(.30,.55,slope); vec4 r1=mix(texture2D(uNoise,P/64.),texture2D(uNoise,Q/vec2(64.,32.)),sd), r2=mix(texture2D(uNoise,P/16.),texture2D(uNoise,Q/16.),sd);
-      vec3 rock; 
+      vec3 rock; vec2 rN=vec2(0.);
       if(uPlanet<.5){
-        rock=mix(vec3(.175,.165,.150),vec3(.285,.27,.245),r1.r)*(.62+.76*r2.r);
+        rock=mix(vec3(.175,.165,.150),vec3(.285,.27,.245),r1.r)*(.62+.76*r2.r); { vec4 k1=mix(texture(uGC,vec3(P/6.4,3.)),texture(uGC,vec3(Q/6.4,3.)),sd), k2=mix(texture(uGC,vec3(P/42.67,3.)),texture(uGC,vec3(Q/42.67,3.)),sd); rock=k1.rgb*(.30+2.1*k2.g)*(.75+.5*r1.r); vec3 kn=mix(texture(uGN,vec3(P/6.4,3.)).rgb,texture(uGN,vec3(Q/6.4,3.)).rgb,sd); rN=(kn.rg-.5)*1.6*(1.-smoothstep(80.,320.,dist)); }
         rock=mix(rock,vec3(.12,.13,.085),smoothstep(.55,.75,r1.a)*.45*(1.-des));
         float band=texture2D(uNoise,vec2(yy/70.+r1.a*.07,.37)).r;
         rock=mix(rock,mix(vec3(.40,.19,.095),vec3(.56,.36,.21),smoothstep(.4,.6,band))*(.65+.6*r2.r),des);
       } else if(uPlanet<1.5){
         float band=texture2D(uNoise,vec2(yy/90.+r1.a*.05,.61)).r; rock=mix(uPal[1],uPal[3],smoothstep(.36,.64,band))*(.55+.8*r2.r);
       } else rock=mix(uPal[2],uPal[1],r1.r*.7)*(.55+.8*r2.r);
-      c=mix(c,rock,rk);
+      c=mix(c,rock,rk); gN=mix(gN,rN,rk);
       // stony ground
       float peb=smoothstep(.30,.12,n3.g)*near;
       if(uPlanet>.5&&uPlanet<3.5) c*=mix(1.,.72+.5*n3.g,near);
       else c=mix(c,rock*1.1,peb*(.15*alp+.35*des));
       // dirt beside the road
       vec3 dirt=uPlanet<.5?mix(vec3(.17,.135,.095),vec3(.30,.21,.13),des):uPal[0]*.9;
-      c=mix(c,dirt*(.7+.6*n3.r),vMask2.y*smoothstep(.25,.65,n2.a+vMask2.y*.35)*.75);
+      if(uPlanet<.5){ vec4 dt=texture(uGC,vec3(P/1.6,5.)); dirt=mix(dt.rgb*1.1,dt.rgb*vec3(1.6,1.15,.8),des); vec4 fl=texture(uGC,vec3(P/2.,0.)); dirt=mix(dirt,fl.rgb,vMask.x*.75); c=mix(c,dirt,vMask2.y*smoothstep(.2,.6,n2.a+vMask2.y*.35)*.85); }
+      else c=mix(c,dirt*(.7+.6*n3.r),vMask2.y*smoothstep(.25,.65,n2.a+vMask2.y*.35)*.75);
       c*=mix(.80,1.12,vMask2.z);
       // shores
       tWet=smoothstep(.12,.72,vMask2.x+(n2.r-.5)*.25);
       vec3 shore=uPlanet<.5?vec3(.21,.185,.14):uPal[3]*.7; c=mix(c,shore*(.6+.7*n3.g),smoothstep(.25,.6,vMask2.x)); c*=1.-.5*tWet;
       if(uPlanet>3.5){ float vein=smoothstep(.022,.0,abs(n1.r-.5))*(1.-rk); c=mix(c,vec3(.02,.05,.06),vein*.5); }
       tRock=rk;
-      float hi=smoothstep(300.,430.,yy+nL.r*160.)*alp;
+      float hi=smoothstep(330.,470.,yy+uOrgY+nL.r*170.-90.*slope)*(uPlanet<.5?1.:0.);
       float sAmt=clamp(uSnow+hi,0.,1.);
       tSnow=uPlanet<.5?smoothstep(1.-sAmt*1.05,1.18-sAmt*1.05,(.55+.45*n2.r)*smoothstep(.52,.80,N0.y+.12*n2.a))*step(.01,sAmt):0.;
       c*=1.-.34*uWet*(1.-tSnow);
       c=mix(c,vec3(.80,.84,.90)*(.93+.09*n2.r),tSnow);
       diffuseColor.rgb=c;
       tBump=(texture2D(uDetail,P/4.).rg-.5)*near*1.3+(texture2D(uDetail,P/16.).ba-.5)*1.1*(1.-smoothstep(80.,600.,dist));
-      tBump*=mix(1.,.35,tSnow)*(1.+rk);`,
-    rough: 'roughnessFactor=mix(mix(.96,.62,uWet*.5),.22,tWet*.8); if(tSnow>.5) roughnessFactor=.72;',
+      tBump*=mix(1.,.35,tSnow)*(1.+rk)*(uPlanet<.5?.45:1.); tBump+=gN*1.25*(1.-tSnow); diffuseColor.rgb*=gA*(1.-.30*uDamp*vMask.x);`,
+    rough: 'roughnessFactor=mix(mix(.96,.62,uWet*.5+uDamp*.3),.22,tWet*.8); if(tSnow>.5) roughnessFactor=.72;',
     normal: /* glsl */ `
       { vec3 w=inverseTransformDirection(normal,viewMatrix); w=normalize(w+vec3(tBump.x,0.,tBump.y)*.9); normal=normalize((viewMatrix*vec4(w,0.)).xyz); }`,
     emissive: `if(uPlanet>3.5){ float nv=texture2D(uNoise,vLoc.xz/128.).r-.5; float v=smoothstep(.016,.0,abs(nv))*(.55+.45*sin(uTime*.5+vLoc.x*.06+vLoc.z*.05))+.18*smoothstep(.05,.0,abs(nv)); float v2=smoothstep(.07,.0,texture2D(uNoise,vLoc.xz/16.).g); totalEmissiveRadiance+=(vec3(.04,.62,.55)*v+vec3(.55,.15,.9)*v2*.6)*uNight*.13*(1.-tRock); }`,
@@ -108,10 +119,10 @@ export function roadMaterial(halfWidth: { value: number }): THREE.MeshStandardMa
   const m = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 });
   return patch(m, {
     key: 'road',
-    uniforms: { uHalf: halfWidth, uSceneTex: U.uSceneTex, uSceneDepth: U.uSceneDepth, uPrevVP: U.uPrevVP, uPrevInv: U.uPrevInv },
+    uniforms: { uHalf: halfWidth, uCar: U.uCar, uSceneTex: U.uSceneTex, uSceneDepth: U.uSceneDepth, uPrevVP: U.uPrevVP, uPrevInv: U.uPrevInv },
     vertPars: 'varying vec2 vR;', vert: 'vR=uv;',
     fragPars: /* glsl */ `varying vec2 vR; uniform float uHalf; uniform sampler2D uSceneTex; uniform highp sampler2D uSceneDepth; uniform mat4 uPrevVP,uPrevInv;
-      float rWet,rPud,rSnow,rPaint,rTun; vec2 rB;
+      float rWet,rPud,rSnow,rPaint,rTun,lIn; vec2 rB; uniform mat4 uCar;
       float line(float x,float c,float w){ float a=fwidth(x)*.75; return smoothstep(w+a,w-a,abs(x-c)); }
       vec2 ripple(vec2 p,float t){ vec2 g=floor(p),f=fract(p)-.5; vec2 r=vec2(0.); float h=hash12(g); float a=fract(t*1.1+h); vec2 o=(vec2(hash12(g+7.),hash12(g+13.))-.5)*.5; vec2 q=f-o; float d=length(q); float w=sin((d-a*.42)*58.)*smoothstep(.10,.0,abs(d-a*.42))*(1.-a)*step(hash12(g+floor(t*1.1+h)*3.1),uRain); return d>0.?q/d*w:r; }`,
     color: /* glsl */ `
@@ -120,14 +131,15 @@ export function roadMaterial(halfWidth: { value: number }): THREE.MeshStandardMa
       vec4 a1=texture2D(uNoise,vR/2.), a2=texture2D(uNoise,vR/vec2(16.,24.)), a3=texture2D(uNoise,vR/vec2(48.,96.)), a0=texture2D(uNoise,vR*2.);
       float lane=abs(abs(vR.x)-uHalf*.5); float wear=exp(-pow((lane-.78)/.26,2.));
       float agg=a0.g*.5+a1.g*.5;
-      vec3 asp=vec3(.082,.083,.086)*(.62+.62*mix(.62,agg,near))*(.80+.42*a3.r);
-      asp*=1.-.16*wear; asp=mix(asp,asp*1.35,smoothstep(.64,.70,a3.a)*.5);
-      float crack=smoothstep(.012,.0,abs(texture2D(uNoise,vR/vec2(20.,28.)+.21).r-.52))*smoothstep(.55,.7,a3.r); asp*=1.-.45*crack*near;
-      asp=mix(asp,asp*.45,smoothstep(.30,.0,lane)*.30*smoothstep(.3,.8,a2.a));
+      vec4 g1=texture(uGC,vec3(vR/vec2(3.,3.),4.)), g2=texture(uGC,vec3(vR.yx/vec2(12.,11.)+.21,4.)); vec3 gn=texture(uGN,vec3(vR/3.,4.)).rgb;
+      vec3 asp=mix(g1.rgb,g2.rgb,.35)*(uPlanet<.5?.86:1.3); float bl=a3.r*.40+a2.r*.30+texture2D(uNoise,vR/vec2(5.,7.)).a*.30; asp*=.36+1.25*smoothstep(.34,.66,bl); // broad stains and worn binder
+      float patchy=smoothstep(.565,.585,texture2D(uNoise,vR/vec2(60.,34.)+.4).r); asp*=mix(1.,.66,patchy); asp*=1.-.20*wear;
+      float seam=smoothstep(.016,.0,abs(abs(vR.x)-.02-.03*(a2.r-.5)))*.35+smoothstep(.022,.0,abs(texture2D(uNoise,vR/vec2(44.,30.)+.7).r-.52))*.55; asp*=1.-.55*seam*near;
+      asp=mix(asp,asp*.45,smoothstep(.30,.0,lane)*.35*smoothstep(.3,.8,a2.a));
       if(uPlanet>.5){ asp=mix(asp*1.5,uPal[0]*.55,uPlanet>1.5&&uPlanet<2.5?.25:.30); asp=mix(asp,uPal[0]*.8,smoothstep(.44,.72,a2.r+.35*smoothstep(uHalf*.72,uHalf,abs(vR.x))-.12*wear)*.85); }
       // gravel shoulder
       float sh=smoothstep(uHalf-.05,uHalf+.12+.18*(a1.r-.5),abs(vR.x));
-      vec3 gr=uPlanet<.5?mix(vec3(.19,.175,.15),vec3(.33,.31,.275),a1.g)*(.6+.7*a0.b):uPal[0]*(.6+.6*a1.g);
+      vec3 gr=uPlanet<.5?mix(texture(uGC,vec3(vR/1.5,5.)).rgb*1.15,texture(uGC,vec3(vR/2.,0.)).rgb,clamp(uBiome.x+uBiome.y*.5,0.,1.)*.85):uPal[0]*(.6+.6*a1.g);
       vec3 c=mix(asp,gr,sh);
       // paint: edge lines and a dashed centre line, slightly worn
       float dash=smoothstep(.0,.06,sin(vR.y*.5235988)-.25);
@@ -135,40 +147,53 @@ export function roadMaterial(halfWidth: { value: number }): THREE.MeshStandardMa
       if(uPlanet>1.5&&uPlanet<2.5) pl=max(line(abs(vR.x),uHalf-.22,.05),line(vR.x,0.,.04)*dash*.6);
       float worn=smoothstep(.20,.52,a1.r*.6+a0.g*.5)*(1.-.35*wear); rPaint=pl*mix(.86,worn,near*.75);
       c=mix(c,uPlanet>3.5?vec3(.25,.75,.7):vec3(.68,.68,.65),rPaint);
+      // fallen leaves gather at the edges and in the ruts of woodland roads
+      float lf=(uBiome.x+.35*uBiome.y)*(1.-uSnow)*(1.-rTun)*(uPlanet<.5?1.:0.); lIn=0.;
+      if(lf>.02&&dist<90.){ float au=max(0.,1.-abs(mod(uSeason,4.)-2.)); for(int k=0;k<3;k++){ float sz=k==0?.40:k==1?.27:.62; vec2 q=(vR+float(k)*3.7)/sz,g=floor(q),f=fract(q)-.5; float h=hash12(g+float(k)*31.),e=smoothstep(uHalf*.30,uHalf*1.02,abs(vR.x)); float pr=lf*(.05+.42*e*e+.10*wear)*(.55+1.5*au)*smoothstep(.30,.62,a2.a+.25*e); if(h<pr){ float an=hash12(g+9.)*6.283; vec2 o=(vec2(hash12(g+3.),hash12(g+5.))-.5)*.55; f-=o; f=mat2(cos(an),-sin(an),sin(an),cos(an))*f/(.20+.10*hash12(g+7.)); float sh2=abs(f.x)-(.46*(1.-f.y*f.y)*(1.+.25*sin(f.y*14.))); float m=smoothstep(.06,-.06,sh2)*step(abs(f.y),1.); float r=hash12(g+1.); vec3 lc=mix(vec3(.24,.105,.030),mix(vec3(.38,.23,.045),vec3(.13,.115,.035),step(.7,r)),fract(r*3.)); lc*=.55+.6*hash12(g+2.); lc*=1.-.35*smoothstep(.06,.0,abs(f.x)); c=mix(c,lc,m*.95); lIn=max(lIn,m); } } }
       // water: film everywhere, puddles in ruts and dips
-      float w=uWet*(1.-rTun);
+      float w=max(uWet,uDamp*(.40+.55*smoothstep(.35,.62,a3.a+.2*(a2.r-.5))))*(1.-rTun);
       float low=a3.r*.55+a2.r*.33+.16*wear+.12*smoothstep(uHalf*.7,uHalf,abs(vR.x));
-      rPud=smoothstep(.735-.25*uPuddle,.80-.22*uPuddle,low)*step(.01,uPuddle)*(1.-rTun)*(1.-sh*.6);
+      float pu=max(uPuddle,uDamp*.62); low=low*.72+.34*smoothstep(.30,.70,texture2D(uNoise,vR/vec2(17.,29.)+.13).a); rPud=smoothstep(.700-.27*pu,.728-.255*pu,low)*step(.01,pu)*(1.-rTun)*(1.-sh*.8)*(1.-lIn*.9);
       rWet=max(w,rPud);
-      c*=mix(1.,.44,rWet*(1.-rPaint*.5));
+      c*=mix(1.,.50,rWet*(1.-rPaint*.5)); c=mix(c,c*.35,rPud*(1.-rPaint*.6));
       // snow: packed tracks stay darker
       float sc=uSnow*(1.-rTun); float track=wear*smoothstep(.35,.75,a2.r+.25);
       rSnow=smoothstep(1.-sc*1.15,1.22-sc*1.15,.62+.38*a2.a-.52*track*(1.25-sc)+.25*sh)*step(.01,sc);
       c=mix(c,vec3(.76,.80,.86)*(.9+.14*a1.r)*(1.-.18*track),rSnow);
       diffuseColor.rgb=c;
-      rB=((texture2D(uDetail,vR*2.).rg-.5)*.9+(texture2D(uDetail,vR/2.).ba-.5)*.16)*near*(1.-rPaint*.6);
+      rB=((gn.rg-.5)*1.5+(texture2D(uDetail,vR/2.).ba-.5)*.14)*(1.-smoothstep(14.,70.,dist))*(1.-rPaint*.6);
       rB*=mix(1.,.45,rWet)*(1.-rPud)*(1.-.5*rSnow);
       if(uRain>.01&&rPud>.02&&dist<45.) rB+=(ripple(vR*3.3,uTime)+ripple(vR*4.7+3.3,uTime*1.13+.4))*rPud*.30*(1.-dist/45.);
       if(rPud>.02) rB+=(texture2D(uDetail,vR/3.+uTime*.02*uWind.xy).ba-.5)*.03*rPud*uWind.z;`,
-    rough: 'roughnessFactor=mix(mix(.88,.55,rPaint),mix(.34,.035,rPud),rWet); roughnessFactor=mix(roughnessFactor,.78,rSnow);',
+    rough: 'roughnessFactor=mix(mix(.88,.55,rPaint),mix(.30+.16*g1.a,.02,rPud),rWet); roughnessFactor=mix(roughnessFactor,.55,lIn); roughnessFactor=mix(roughnessFactor,.78,rSnow);',
     normal: '{ vec3 w=inverseTransformDirection(normal,viewMatrix); w=normalize(w+vec3(rB.x,0.,rB.y)); normal=normalize((viewMatrix*vec4(w,0.)).xyz); }',
+    emissive: `{ vec3 q=(uCar*vec4(vEvPos,1.)).xyz; float z=q.z-2.35; if(z>-.6&&z<9.&&uTail.x+uTail.y>.01){ float g=exp(-abs(q.x)*.95)*smoothstep(-.6,.5,z)*exp(-z*.55); totalEmissiveRadiance+=vec3(1.,.035,.02)*g*(uTail.x*.035+uTail.y*.17)*(diffuseColor.rgb*5.+.03+.16*rWet)*(.55+.9*smoothstep(.2,.8,texture2D(uNoise,vR/2.).a)); } }`,
     final: /* glsl */ `
-      if(uSsr>.5&&rWet>.05&&rSnow<.7){
+      if(uSsr>.5&&rWet>.05&&rSnow<.7&&distance(vEvPos,cameraPosition)<150.){
         vec3 V=normalize(vEvPos-cameraPosition); vec3 Nw=inverseTransformDirection(normal,viewMatrix); vec3 Rw=reflect(V,normalize(mix(vec3(0.,1.,0.),Nw,.75))); Rw.y=max(Rw.y,.02);
-        float F=.02+.98*pow(1.-clamp(dot(-V,Nw),0.,1.),5.); float dist=distance(vEvPos,cameraPosition);
-        float st=.35+dist*.035; float tt=st*(.4+hash12(gl_FragCoord.xy+fract(uTime)*61.)); vec3 hit=vec3(0.); float ok=0.;
-        for(int i=0;i<18;i++){
+        float F=.025+.975*pow(1.-clamp(dot(-V,mix(Nw,vec3(0.,1.,0.),rPud)),0.,1.),4.6); float dist=distance(vEvPos,cameraPosition);
+        float st=.22+dist*.018; float tt=st*(.4+hash12(gl_FragCoord.xy+fract(uTime)*61.)); vec3 hit=vec3(0.); float ok=0.;
+        float lt=0.; for(int i=0;i<34;i++){
           vec3 p=vEvPos+Rw*tt; vec4 q=uPrevVP*vec4(p,1.); if(q.w<=0.) break; vec3 s=q.xyz/q.w*.5+.5; if(s.x<0.||s.x>1.||s.y<0.||s.y>1.) break;
-          float dz=texture2D(uSceneDepth,s.xy).r; 
+          float dz=textureLod(uSceneDepth,s.xy,0.).r; 
           vec4 a=uPrevInv*vec4(s.xy*2.-1.,uRev>.5?dz:dz*2.-1.,1.); float zs=distance(a.xyz/a.w,cameraPosition), zr=distance(p,cameraPosition);
-          if(zr>zs+.05&&zr<zs+max(1.2,tt*.35)){ hit=texture2D(uSceneTex,s.xy).rgb; vec2 e=smoothstep(0.,.12,s.xy)*smoothstep(0.,.12,1.-s.xy); ok=e.x*e.y; break; }
-          tt*=1.33; 
+          if(zr>zs+.05&&zr<zs+max(1.2,tt*.35)){ float a0=lt,b0=tt; for(int j=0;j<5;j++){ float m=(a0+b0)*.5; vec3 pm=vEvPos+Rw*m; vec4 qm=uPrevVP*vec4(pm,1.); vec2 sm=qm.xy/qm.w*.5+.5; float dm=textureLod(uSceneDepth,sm,0.).r; vec4 am=uPrevInv*vec4(sm*2.-1.,uRev>.5?dm:dm*2.-1.,1.); if(distance(pm,cameraPosition)>distance(am.xyz/am.w,cameraPosition)+.02) b0=m; else a0=m; s.xy=sm; } hit=textureLod(uSceneTex,s.xy,0.).rgb; vec2 e=smoothstep(0.,.12,s.xy)*smoothstep(0.,.12,1.-s.xy); ok=e.x*e.y; break; }
+          lt=tt; tt*=1.19; 
         }
         float k=F*mix(.35,1.,rPud)*rWet*(1.-rSnow);
-        vec3 envR=skyAt(Rw);
-        outgoingLight+=(min(hit,vec3(30.))-envR*.9)*ok*k;
-        outgoingLight=max(outgoingLight,vec3(0.));
+        // swap the blurry probe reflection for the exact one where the ray found something
+        outgoingLight=mix(outgoingLight,outgoingLight-min(reflectedLight.indirectSpecular,outgoingLight)*.92,ok*smoothstep(.2,.9,rPud+.25*rWet)); outgoingLight+=min(hit,vec3(40.))*ok*k;
       }`,
+  });
+}
+
+/** Weathered kerb stones: 1 m blocks with dark joints and moss. */
+export function kerbMaterial(): THREE.MeshStandardMaterial {
+  return patch(new THREE.MeshStandardMaterial({ roughness: 0.85 }), {
+    key: 'kerb', cover: true, vertPars: 'varying vec2 vR;', vert: 'vR=uv;', fragPars: 'varying vec2 vR; vec2 kN;',
+    color: `{ float id=floor(vR.y/1.05); float f=fract(vR.y/1.05); vec4 r=texture(uGC,vec3(vR*vec2(1.6,.9)+id*.37,3.)); vec4 g=texture(uGC,vec3(vR/1.4+id*.19,5.)); vec3 c=mix(r.rgb,g.rgb*1.5,.35)*(.62+.5*hash12(vec2(id,3.)))*1.05; float jt=smoothstep(.0,.030,f)*smoothstep(1.,.970,f); c*=mix(.18,1.,jt); vec4 m=texture(uGC,vec3(vR/1.1,1.)); c=mix(c,m.rgb,smoothstep(.55,.75,texture2D(uNoise,vR/vec2(3.,7.)).r+(1.-jt)*.25)*uBiome.x*.85); c*=1.-.42*max(uDamp*.8,uWet); c=mix(c,vec3(.72,.76,.83),uSnow*.75); diffuseColor.rgb=c; kN=(texture(uGN,vec3(vR*vec2(1.6,.9)+id*.37,3.)).rg-.5)*1.2; }`,
+    rough: 'roughnessFactor=mix(.88,.45,max(uDamp*.7,uWet));',
+    normal: '{ vec3 w=inverseTransformDirection(normal,viewMatrix); normal=normalize((viewMatrix*vec4(normalize(w+vec3(kN.x,0.,kN.y)),0.)).xyz); }',
   });
 }
 

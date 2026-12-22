@@ -4,8 +4,10 @@ export const KINDS = [
   'oak', 'birch', 'maple', 'spruce', 'pine', 'acacia', 'glowcap', 'frond',
   // undergrowth and stones
   'bush', 'heather', 'sage', 'cactus', 'rock_a', 'rock_b', 'boulder', 'crystal', 'tendril', 'icestone',
+  // forest floor
+  'fern', 'foxglove', 'umbel', 'shrub', 'shrub2', 'ivybush', 'tallgrass', 'log', 'stump', 'cliff_a', 'cliff_b', 'cliff_c',
   // road furniture
-  'rail', 'post', 'sign_left', 'sign_right', 'sign_info', 'pole', 'deck', 'pier', 'portal',
+  'rail', 'post', 'sign_left', 'sign_right', 'sign_info', 'pole', 'deck', 'pier', 'portal', 'pylon', 'boat',
   // buildings and props
   'house_a', 'house_b', 'barn', 'turbine', 'habitat', 'lander', 'antenna', 'solar', 'probe', 'obelisk',
 ] as const;

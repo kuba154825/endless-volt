@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { WorldParams } from '../config/planets';
-import { applyPalette, roadMaterial, terrainMaterial, tunnelMaterial, waterMaterial } from '../render/surfaces';
+import { applyPalette, kerbMaterial, roadMaterial, terrainMaterial, tunnelMaterial, waterMaterial } from '../render/surfaces';
 import { patch, U } from '../render/shared';
 import { PLANET_IDS } from '../config/planets';
 import { GRASS, GRID, INST, ROAD_NODES, SCATTER, TILE, tileIndices, TV, type MeshData, type RoadData, type TileData, type TunnelDef } from './build';
@@ -8,7 +8,7 @@ import { DS } from './road';
 import { Terrain } from './terrain';
 import type { Job } from './worker';
 
-export interface WorldQuality { terrainRadius: number; roadAhead: number; treeRadius: number; grassRadius: number; splitK: number }
+export interface WorldQuality { terrainRadius: number; roadAhead: number; treeRadius: number; grassRadius: number; underRadius: number; splitK: number }
 interface Pending { id: number; job: Job; pri: number; done: (d: unknown) => void; cancelled: boolean }
 
 /** Prioritised pool of chunk workers. */
@@ -78,6 +78,8 @@ export interface WorldListener {
   scatterGone(c: Scatter): void;
   roadReady(i: number, d: RoadData): void;
   roadGone(i: number): void;
+  underReady(c: Scatter): void;
+  underGone(c: Scatter): void;
   grassReady(c: Scatter): void;
   grassGone(c: Scatter): void;
 }
@@ -93,10 +95,11 @@ export class World {
   private roots = new Map<string, Node>();
   private readonly index: THREE.BufferAttribute;
   private geoPool: THREE.Mesh[] = [];
-  private readonly mat = { terrain: terrainMaterial(), road: roadMaterial(this.halfWidth), tunnel: tunnelMaterial(), water: waterMaterial() };
+  private readonly mat = { terrain: terrainMaterial(), road: roadMaterial(this.halfWidth), kerb: kerbMaterial(), tunnel: tunnelMaterial(), water: waterMaterial() };
   private roads = new Map<number, RoadChunk>();
   private scatter = new Map<string, Scatter>();
   private grass = new Map<string, Scatter>();
+  private under = new Map<string, Scatter>();
   private waters = new Map<number, { mesh: THREE.Mesh; i: number }>();
   private tunnels = new Map<number, { def: TunnelDef; i: number }>();
   private readonly discGeo = new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2);
@@ -105,7 +108,7 @@ export class World {
   private tick = 0;
   private readonly depthMat: THREE.MeshDepthMaterial;
 
-  constructor(public q: WorldQuality, private readonly listener: WorldListener, workers = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))) {
+  constructor(public q: WorldQuality, private readonly listener: WorldListener, workers = Math.max(2, Math.min(5, (navigator.hardwareConcurrency || 4) - 2))) {
     this.pool = new Pool(workers);
     this.index = new THREE.BufferAttribute(tileIndices(), 1);
     this.depthMat = patch(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), { noFog: true, key: 'tdepth' });
@@ -120,7 +123,8 @@ export class World {
     this.roads.clear();
     for (const c of this.scatter.values()) this.listener.scatterGone(c);
     for (const c of this.grass.values()) this.listener.grassGone(c);
-    this.scatter.clear(); this.grass.clear();
+    for (const c of this.under.values()) this.listener.underGone(c);
+    this.scatter.clear(); this.grass.clear(); this.under.clear();
     this.terrain = new Terrain(params);
     this.pool.init(params);
     applyPalette(params.planet, PLANET_IDS.indexOf(params.planet));
@@ -201,6 +205,7 @@ export class World {
 
     this.ring(this.scatter, SCATTER, q.treeRadius, x, z, 'scatter', c => this.listener.scatterReady(c), c => this.listener.scatterGone(c), 40);
     this.ring(this.grass, GRASS, q.grassRadius, x, z, 'grass', c => this.listener.grassReady(c), c => this.listener.grassGone(c), 90);
+    this.ring(this.under, GRASS, q.underRadius, x, z, 'under', c => this.listener.underReady(c), c => this.listener.underGone(c), 60);
     // keep only the closest tunnels in the shader
     const near = [...this.tunnels.values()].filter(t => t.def.s1 > s - 900 && t.def.s0 < s + 2600).sort((a, b) => Math.abs((a.def.s0 + a.def.s1) / 2 - s) - Math.abs((b.def.s0 + b.def.s1) / 2 - s))[0];
     const o = this.origin, W = this.halfWidth.value + 2;
@@ -213,7 +218,7 @@ export class World {
     }
     if (this.frame % 600 < 6) this.terrain.road.prune(s, 9000);
   }
-  private ring(map: Map<string, Scatter>, size: number, radius: number, x: number, z: number, kind: 'scatter' | 'grass', add: (c: Scatter) => void, del: (c: Scatter) => void, bias: number): void {
+  private ring(map: Map<string, Scatter>, size: number, radius: number, x: number, z: number, kind: 'scatter' | 'grass' | 'under', add: (c: Scatter) => void, del: (c: Scatter) => void, bias: number): void {
     const r = Math.ceil(radius / size), cx = Math.floor(x / size), cz = Math.floor(z / size);
     if (radius > 0) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
       const tx = (cx + i) * size, tz = (cz + j) * size, d = this.dist(x, z, tx, tz, size);
@@ -221,7 +226,7 @@ export class World {
       if (d > radius || map.has(k)) continue;
       const c: Scatter = { x: tx, z: tz, data: null, job: null, user: null };
       map.set(k, c);
-      c.job = this.pool.add({ k: kind, x: tx, z: tz }, d * (kind === 'grass' ? 1.5 : 0.6) + bias, dd => { c.job = null; c.data = dd as Float32Array; add(c); });
+      c.job = this.pool.add({ k: kind, x: tx, z: tz }, d * (kind !== 'scatter' ? 1.5 : 0.6) + bias, dd => { c.job = null; c.data = dd as Float32Array; add(c); });
     }
     for (const [k, c] of map) if (this.dist(x, z, c.x, c.z, size) > radius + size * 0.8) { if (c.job) c.job.cancelled = true; if (c.data) del(c); map.delete(k); }
   }
@@ -315,10 +320,11 @@ export class World {
     const g = new THREE.Group();
     // terrain textures repeat every 128 m, so verge vertices are stored relative to a snapped corner
     const sx = Math.round(d.ox / TILE) * TILE, sz = Math.round(d.oz / TILE) * TILE;
-    for (const m of [d.road, d.verge, d.tunnel]) if (m) for (let i = 0; i < m.pos.length; i += 3) { m.pos[i]! += d.ox - sx; m.pos[i + 2]! += d.oz - sz; }
+    for (const m of [d.road, d.verge, d.kerb, d.tunnel]) if (m) for (let i = 0; i < m.pos.length; i += 3) { m.pos[i]! += d.ox - sx; m.pos[i + 2]! += d.oz - sz; }
     const road = this.meshOf(d.road, this.mat.road);
     road.renderOrder = -1;
     g.add(road, this.meshOf(d.verge, this.mat.terrain));
+    if (d.kerb) { const k = this.meshOf(d.kerb, this.mat.kerb); k.castShadow = true; g.add(k); }
     if (d.tunnel) { const t = this.meshOf(d.tunnel, this.mat.tunnel); t.castShadow = true; g.add(t); }
     c.group = g;
     this.place(g, sx, d.oy, sz);

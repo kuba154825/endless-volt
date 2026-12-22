@@ -33,6 +33,11 @@ export const U = {
   uRev: { value: 0 }, // 1 when the depth buffer is reversed
   uCar: { value: new THREE.Matrix4() }, // world -> car space
   uIndoor: { value: 0 },
+  uGC: { value: null as THREE.Texture | null }, // ground colour array: forest, moss, meadow, rock, asphalt, dirt (alpha = height)
+  uGN: { value: null as THREE.Texture | null }, // matching normals (blue = occlusion)
+  uDamp: { value: 0 }, // standing moisture in woods, independent of rain
+  uTail: { value: new THREE.Vector2(0, 0) }, // tail lamp and brake lamp glow on the road
+  uA2C: { value: 1 },
   /** main camera position in render space; valid in shadow passes too */
   uEye: { value: new THREE.Vector3() },
 };
@@ -43,6 +48,7 @@ export const GLSL_COMMON = /* glsl */ `
 #define EV_COMMON
 uniform float uTime, uSeason, uSnow, uWet, uPuddle, uRain, uNight, uPlanet, uSsr, uIndoor, uRev;
 uniform sampler2D uSky, uNoise, uDetail;
+precision highp sampler2DArray; uniform sampler2DArray uGC, uGN; uniform float uDamp, uA2C; uniform vec2 uTail;
 uniform vec4 uFog, uWind, uCloud, uBiome;
 uniform vec3 uFogTint, uSunDir, uSunCol;
 uniform vec2 uOrg;
@@ -94,6 +100,30 @@ vEvPos=(modelMatrix*vec4(transformed,1.)).xyz;
 vEvNor=normalize(mat3(modelMatrix)*objectNormal);
 `;
 
+/**
+ * Directional light block with cascades: every cascade is its own light, the first one that contains the
+ * fragment wins. `evTrans` adds light shining through leaves, shadowed like everything else.
+ */
+const LIGHTS = (() => {
+  const src = THREE.ShaderChunk.lights_fragment_begin, a = src.indexOf('#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'), end = '#pragma unroll_loop_end', b = src.indexOf(end, a) + end.length;
+  let d = src.slice(a, b);
+  d = d.replace('#pragma unroll_loop_start', 'float evRem=1.,evW=0.; vec2 evE;\n#pragma unroll_loop_start');
+  d = d.replace('getDirectionalLightInfo( directionalLight, directLight );', `getDirectionalLightInfo( directionalLight, directLight );
+    #if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+      evE=abs(vDirectionalShadowCoord[ i ].xy/vDirectionalShadowCoord[ i ].w-.5)*2.; evW=evRem*(1.-smoothstep(.86,.97,max(evE.x,evE.y)));
+      #if ( UNROLLED_LOOP_INDEX == NUM_DIR_LIGHTS - 1 )
+        evW=evRem;
+      #endif
+      evRem-=evW;
+    #else
+      evW=UNROLLED_LOOP_INDEX==0?1.:0.;
+    #endif
+    if(evW>.003){ directLight.color*=evW*cloudShadow(vEvPos);`);
+  const k = d.lastIndexOf('RE_Direct('), e = d.indexOf(';', k) + 1;
+  d = `${d.slice(0, e)} if(evTrans>0.) reflectedLight.directDiffuse+=directLight.color*diffuseColor.rgb*evTrans*(.16+.84*pow(clamp(dot(-geometryViewDir,directLight.direction)*.5+.5,0.,1.),3.)); }${d.slice(e)}`;
+  return src.slice(0, a) + d + src.slice(b);
+})();
+
 export interface PatchOptions {
   /** GLSL before main in each stage */
   vertPars?: string;
@@ -113,6 +143,10 @@ export interface PatchOptions {
   final?: string;
   cover?: boolean; // snow and rain affect the surface
   noFog?: boolean;
+  /** replaces the environment sampling stage */
+  softEnv?: string;
+  /** marks car pixels so that motion blur leaves them sharp */
+  steady?: boolean;
   uniforms?: Record<string, THREE.IUniform>;
   key?: string;
 }
@@ -132,18 +166,17 @@ export function patch<T extends THREE.Material>(m: T, o: PatchOptions = {}): T {
       diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.3*uWet*(1.-uIndoor)),vec3(.86,.89,.94),evSn);` : '';
     const coverR = o.cover ? 'roughnessFactor=mix(mix(roughnessFactor,roughnessFactor*.45,uWet*.8),.8,evSn);metalnessFactor*=1.-evSn;' : '';
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${GLSL_COMMON}\nvarying vec3 vEvPos;varying vec3 vEvNor;\n${o.fragPars ?? ''}`)
+      .replace('#include <common>', `#include <common>\n${GLSL_COMMON}\nvarying vec3 vEvPos;varying vec3 vEvNor;float evTrans=0.;\n${o.fragPars ?? ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${o.color ?? ''}\n${cover}`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${o.rough ?? ''}\n${coverR}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${o.normal ?? ''}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${o.emissive ?? ''}`)
-      .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(
-        'getDirectionalLightInfo( directionalLight, directLight );',
-        'getDirectionalLightInfo( directionalLight, directLight );\ndirectLight.color*=cloudShadow(vEvPos);'))
+      .replace('#include <lights_fragment_begin>', LIGHTS)
+      .replace('#include <lights_fragment_maps>', o.softEnv ?? '#include <lights_fragment_maps>')
       .replace('#include <opaque_fragment>', `${o.final ?? ''}\n#include <opaque_fragment>`)
-      .replace('#include <fog_fragment>', o.noFog ? '' : 'gl_FragColor.rgb=applyFog(gl_FragColor.rgb,vEvPos);');
+      .replace('#include <fog_fragment>', (o.noFog ? '' : 'gl_FragColor.rgb=applyFog(gl_FragColor.rgb,vEvPos);') + (o.steady ? 'gl_FragColor.a=0.;' : ''));
   };
-  const key = (o.key ?? '') + (o.cover ? 'c' : '') + (o.noFog ? 'n' : '');
+  const key = (o.key ?? '') + (o.cover ? 'c' : '') + (o.noFog ? 'n' : '') + (o.steady ? 's' : '');
   m.customProgramCacheKey = () => `ev:${key}`;
   return m;
 }

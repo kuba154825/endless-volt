@@ -41,11 +41,12 @@ export function shareUrl(s: Settings): string {
 
 export interface Preset {
   scale: number; samples: number; terrain: number; split: number; road: number; trees: number; lod0: number; lod1: number; grass: number; grassDensity: number; far: number;
-  shadow: number; shadowRange: number; ssr: boolean; fall: number; clouds: number; shafts: number; envEvery: number; mirrors: boolean; maxPixels: number;
+  /** cascade map size and the reach of the three cascades in metres */
+  shadow: number; cascades: [number, number, number]; ssr: boolean; ssrFull: boolean; under: number; probe: number; probeFaces: number; ao: number; blur: number; leaves: number; fall: number; clouds: number; shafts: number; envEvery: number; mirrors: boolean; maxPixels: number;
 }
 export const PRESETS: Record<Quality, Preset> = {
-  low: { scale: 0.7, samples: 0, terrain: 3200, split: 0.85, road: 1300, trees: 900, lod0: 24, lod1: 80, grass: 0, grassDensity: 0, far: 0.55, shadow: 1024, shadowRange: 60, ssr: false, fall: 1500, clouds: 768, shafts: 0, envEvery: 180, mirrors: false, maxPixels: 1280 * 720 },
-  medium: { scale: 0.85, samples: 2, terrain: 4600, split: 1.0, road: 1700, trees: 1250, lod0: 36, lod1: 125, grass: 48, grassDensity: 0.55, far: 0.8, shadow: 2048, shadowRange: 80, ssr: false, fall: 3000, clouds: 1024, shafts: 0.6, envEvery: 90, mirrors: false, maxPixels: 1920 * 1080 },
-  high: { scale: 1, samples: 4, terrain: 6000, split: 1.15, road: 2200, trees: 1600, lod0: 50, lod1: 175, grass: 74, grassDensity: 0.9, far: 1, shadow: 3072, shadowRange: 90, ssr: true, fall: 5200, clouds: 1536, shafts: 1, envEvery: 60, mirrors: true, maxPixels: 2560 * 1440 },
-  ultra: { scale: 1, samples: 4, terrain: 8000, split: 1.4, road: 2800, trees: 2300, lod0: 85, lod1: 290, grass: 105, grassDensity: 1, far: 1.35, shadow: 4096, shadowRange: 110, ssr: true, fall: 9000, clouds: 2048, shafts: 1, envEvery: 40, mirrors: true, maxPixels: 3840 * 2160 },
+  low: { scale: 0.7, samples: 0, terrain: 3200, split: 0.85, road: 1300, trees: 900, lod0: 24, lod1: 80, grass: 0, grassDensity: 0, far: 0.55, shadow: 1024, cascades: [12, 45, 130], ssr: false, ssrFull: false, under: 34, probe: 64, probeFaces: 0, ao: 0, blur: 0, leaves: 120, fall: 1500, clouds: 768, shafts: 0, envEvery: 180, mirrors: false, maxPixels: 1280 * 720 },
+  medium: { scale: 0.85, samples: 2, terrain: 4600, split: 1.0, road: 1700, trees: 1250, lod0: 36, lod1: 125, grass: 48, grassDensity: 0.55, far: 0.8, shadow: 1536, cascades: [12, 50, 170], ssr: true, ssrFull: false, under: 52, probe: 64, probeFaces: 0.25, ao: 0.8, blur: 0.6, leaves: 260, fall: 3000, clouds: 1024, shafts: 0.6, envEvery: 90, mirrors: false, maxPixels: 1920 * 1080 },
+  high: { scale: 1, samples: 4, terrain: 6000, split: 1.15, road: 2200, trees: 1600, lod0: 50, lod1: 175, grass: 74, grassDensity: 0.9, far: 1, shadow: 2048, cascades: [12, 55, 210], ssr: true, ssrFull: false, under: 76, probe: 128, probeFaces: 0.34, ao: 0.9, blur: 0.9, leaves: 520, fall: 5200, clouds: 1536, shafts: 1, envEvery: 60, mirrors: true, maxPixels: 2560 * 1440 },
+  ultra: { scale: 1, samples: 4, terrain: 8000, split: 1.4, road: 2800, trees: 2300, lod0: 85, lod1: 290, grass: 105, grassDensity: 1, far: 1.35, shadow: 3072, cascades: [12, 60, 260], ssr: true, ssrFull: true, under: 112, probe: 192, probeFaces: 0.5, ao: 1, blur: 1, leaves: 1100, fall: 9000, clouds: 2048, shafts: 1, envEvery: 40, mirrors: true, maxPixels: 3840 * 2160 },
 };

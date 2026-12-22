@@ -6,11 +6,12 @@ mkdirSync(out, { recursive: true });
 const s = await serve(+(process.env.PORT ?? 5201)), { browser, page } = await launch({ width: W, height: H });
 let bad = 0;
 page.on('console', m => { if (['error', 'warning'].includes(m.type()) && !/GPU stall due to ReadPixels/.test(m.text())) { bad++; console.log(`[${m.type()}]`, m.text().slice(0, 2500)); } }); page.on('pageerror', e => { bad++; console.log('ERR', e.stack?.slice(0, 1500)); });
-const t0 = Date.now(); await page.goto(`${s.url}?seed=11&quality=${process.env.Q ?? 'high'}`);
+const t0 = Date.now(); await page.goto(`${s.url}?seed=${process.env.SEED ?? 11}&quality=${process.env.Q ?? 'high'}`);
 try { await page.waitForFunction(() => window.volt?.state.started, null, { timeout: 45000 }); } catch { console.log('did not start', await page.evaluate(() => ({ r: window.volt?.ready, st: window.volt?.state }))); }
 console.log('playable after', Date.now() - t0, 'ms (dev server)');
 await page.evaluate(() => { volt.settings.dynamicResolution = false; volt.settings.dayCycle = false; volt.climate.timeScale = 0; });
 for (const [name, o, wait = 1.6, warp = 1] of list) {
+  if (o.find) o.s = await page.evaluate(([f, b, long, off]) => { const g = volt, P = { ...g.params(), biome: b ?? g.settings.biome }; const T = new g.world.terrain.constructor(P); T.road.indexAtZ(-26000); const l = T.road.featuresNear(-26000, 0, 0).filter(x => x.type === f && x.s0 > 200 && (!long || x.len > 60)).sort((x, y) => x.s0 - y.s0); return l.length ? l[0].s0 + (off ?? -30) : 300; }, [o.find, o.biome, o.long, o.off]);
   await page.evaluate(([a]) => { volt.setup(a); volt.timeWarp = 1; }, [o]);
   await page.waitForFunction(() => volt.state.started && volt.world.pending < 3, null, { timeout: 30000 }).catch(() => console.log('slow', name));
   if (o.speed || o.look || o.soc !== undefined) await page.evaluate(([a]) => volt.setup({ speed: a.speed, look: a.look, soc: a.soc, auto: a.auto, hour: a.hour }), [o]);

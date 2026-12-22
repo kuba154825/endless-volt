@@ -6,6 +6,7 @@ export type Job =
   | { k: 'tile'; id: number; x: number; z: number; size: number }
   | { k: 'road'; id: number; i: number }
   | { k: 'scatter'; id: number; x: number; z: number }
+  | { k: 'under'; id: number; x: number; z: number }
   | { k: 'grass'; id: number; x: number; z: number };
 
 let b: Builder | null = null, gen = 0, jobs = 0;
@@ -22,6 +23,7 @@ ctx.onmessage = (e: MessageEvent<Job>) => {
   if (m.k === 'tile') data = b.tile(m.x, m.z, m.size);
   else if (m.k === 'road') data = b.road(m.i);
   else if (m.k === 'scatter') data = b.scatter(m.x, m.z);
+  else if (m.k === 'under') data = b.under(m.x, m.z);
   else data = b.grass(m.x, m.z);
   if (++jobs % 200 === 0) {
     const z = m.k === 'road' ? m.i * 2 : -m.z;

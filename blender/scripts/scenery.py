@@ -7,15 +7,16 @@ Every mesh carries two vertex attributes read by the game's single prop shader:
 import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import importlib, evlib; importlib.reload(evlib)
 from evlib import *
-TILES = ["oak", "birch", "maple", "spruce", "pine", "acacia", "bush", "heather", "grass", "sage", "frond", "blossom", "bark", "bark_birch", "bark_pine", "rock"]
+TILES = ["oak", "birch", "maple", "spruce", "pine", "acacia", "bush", "heather", "grass", "sage", "frond", "blossom", "bark", "bark_birch", "bark_pine", "rock",
+         "fern", "foxglove", "umbel", "ivy", "shrub", "tallgrass", "spruce2", "broad"]
 SOLID, TEX_, LEAF, NEEDLE, GLOW, METAL, REFLECT, ROTOR = [i / 8 for i in range(8)]
 R = random.Random(1)
 
 
 def tuv(tile, u, v, pad=.004):
-    i = TILES.index(tile); x, y = i % 4, 3 - i // 4
+    i = TILES.index(tile); x, y = i % 8, 3 - i // 8
     u = min(max(u, 0), 1) * (1 - 2 * pad) + pad; v = min(max(v, 0), 1) * (1 - 2 * pad) + pad
-    return ((x + u) / 4, (y + v) / 4)
+    return ((x + u) / 8, (y + v) / 4)
 
 
 class B:
@@ -174,6 +175,113 @@ def alien():
         done(b, f"frond_lod{lod}")
 
 
+# ------------------------------------------------------------------ forest trees: trunk -> limbs -> branches -> twigs -> leaf clusters
+def forest_tree(name, seed, H, r0, clear, spread, limbs, tile, bark, col, slot, cs, per, up=.55, trunkcol=(1, 1, 1), lods=((1, 1.), (.40, 1.62), (.10, 3.3))):
+    for lod, (q, grow) in enumerate(lods):
+        R.seed(seed); b = B(); lean = Vector((R.uniform(-.7, .7), R.uniform(-.7, .7), 0)); ax = lambda t: Vector((0, 0, -.35)) + lean * t * t + Vector((math.sin(t * 5 + seed) * .16 * t, math.cos(t * 4) * .16 * t, (H * .93) * t))
+        n = 9 if lod == 0 else 5 if lod == 1 else 3; seg = 10 if lod == 0 else 6 if lod == 1 else 4
+        b.limb([ax(i / n) for i in range(n + 1)], [r0 * (1.55 if i == 0 else 1.12 if i == 1 else 1) * (1 - .90 * (i / n) ** 1.15) + .012 for i in range(n + 1)], bark, trunkcol, seg, (0, .12), occ=.8)
+        if lod == 0:  # root flare
+            for i in range(5): a = i * 1.256 + .4; b.limb([(math.cos(a) * r0 * .5, math.sin(a) * r0 * .5, .55 * r0 / .35), (math.cos(a) * r0 * 1.5, math.sin(a) * r0 * 1.5, .08), (math.cos(a) * r0 * 2.6, math.sin(a) * r0 * 2.6, -.18)], [r0 * .42, r0 * .32, r0 * .10], bark, trunkcol, 5, (0, 0), occ=.6)
+        tips = []
+        for i in range(limbs):
+            f = i / (limbs - 1); t = clear + (.97 - clear) * f ** .85; p = ax(t); a = i * 2.399 + R.uniform(-.35, .35); L = spread * (1 - .62 * f ** 1.5) * R.uniform(.78, 1.12); rise = up * (.55 + .9 * f) + R.uniform(-.12, .16)
+            d = Vector((math.cos(a), math.sin(a), rise)).normalized(); r = max(.018, r0 * .40 * (1 - .72 * f)); m1 = p + d * L * .45 + Vector((0, 0, -.05 * L)); e = p + d * L + Vector((0, 0, .10 * L))
+            if lod < 2 or i % 2 == 0: b.limb([p, m1, e], [r, r * .62, r * .22], bark, trunkcol, 6 if lod == 0 else 4 if lod == 1 else 3, (.10, .35), occ=.65)
+            nb = 4 if L > 2 else 3
+            for j in range(nb):
+                g = .34 + .66 * (j + .4) / nb; q0 = p.lerp(m1, g / .45) if g < .45 else m1.lerp(e, (g - .45) / .55); sd = -1 if j % 2 else 1; d2 = (d + d.cross(Vector((0, 0, 1))).normalized() * sd * R.uniform(.55, 1.05) + Vector((0, 0, R.uniform(-.12, .42)))).normalized(); L2 = L * R.uniform(.34, .50) * (1.15 - .4 * g); e2 = q0 + d2 * L2
+                if lod == 0 or (lod == 1 and j % 2 == 0): b.limb([q0, q0.lerp(e2, .55) + Vector((0, 0, .04)), e2], [r * .38, r * .24, .010], bark, trunkcol, 4 if lod == 0 else 3, (.3, .5), occ=.6)
+                for k in range(3):
+                    h = .42 + .58 * k / 2; s0 = q0.lerp(e2, h); e3 = s0 + (d2 + Vector((R.uniform(-.8, .8), R.uniform(-.8, .8), R.uniform(-.35, .5)))).normalized() * L2 * R.uniform(.30, .52)
+                    if lod == 0: b.limb([s0, e3], [.013, .005], bark, trunkcol, 3, (.45, .6), occ=.6)
+                    tips.append((e3, (e3 - s0).normalized(), f))
+            tips.append((e, d, f))
+        mid = ax(.5 + clear * .4); N = int(len(tips) * per * q); s = cs * grow
+        for i in range(N):
+            c, d, f = tips[(i * 5) % len(tips)] if q < 1 else tips[i % len(tips)]; o = Vector((R.gauss(0, 1), R.gauss(0, 1), R.gauss(0, .75))); o = o * (.62 * cs * (1 + .5 * (grow - 1))); dd = (d * .8 + o.normalized() * .9 + Vector((0, 0, R.uniform(-.45, .25)))).normalized(); p = c + o; z = p.z / H; out = (Vector((p.x, p.y, 0)).length / spread)
+            oc = min(1., .34 + .42 * out + .34 * max(0, z - .35)); lum = R.uniform(.72, 1.18); sz = s * R.uniform(.72, 1.18)
+            b.card(p - dd * sz * .5, dd, Vector((R.uniform(-1, 1), R.uniform(-1, 1), R.uniform(.1, 1))), sz, sz, tile, tuple(x * lum for x in col), LEAF, (R.random(), .5 + .4 * out, oc, slot), Vector((mid.x, mid.y, p.z - 1.2 - z * 2.)), .12, 1, .62)
+        done(b, f"{name}_lod{lod}")
+
+
+def spruce_tree(name, seed, H, r0, base_w, whorls, per, col, slot, tile="spruce2", bark="bark_pine", clear=.08):
+    for lod, q in enumerate((1., .55, .30)):
+        R.seed(seed); b = B(); ax = lambda t: Vector((math.sin(t * 2 + seed) * .18 * t, math.cos(t * 3) * .14 * t, H * t))
+        b.limb([ax(t) - Vector((0, 0, .35 * (t == 0))) for t in ((0, .08, .25, .5, .75, .98) if lod < 2 else (0, .4, .98))], [r0 * 1.4, r0, r0 * .82, r0 * .56, r0 * .3, .015] if lod < 2 else [r0, r0 * .6, .02], bark, (1, 1, 1), 9 if lod == 0 else 5 if lod == 1 else 3, (0, .2), occ=.6)
+        W = int(whorls * q)
+        for i in range(W):
+            t = i / (W - 1); z = clear + (.985 - clear) * t; L0 = base_w * ((1 - t) ** .80) * (1. if t > .1 else .82) + .22; n = max(3, int(per * (1 - .5 * t) * (1 if lod == 0 else .8)))
+            for j in range(n):
+                if R.random() < .10: continue
+                a = j / n * 6.283 + i * 2.1 + R.uniform(-.4, .4); L = L0 * R.uniform(.58, 1.18); tilt_ = -.34 + .95 * t + R.uniform(-.20, .20); d = Vector((math.cos(a), math.sin(a), tilt_)); lum = R.uniform(.66, 1.15); p = ax(z + R.uniform(-.5, .5) / W); w = L * (.70 if lod == 0 else .85 if lod == 1 else 1.15)
+                roll = Vector((-math.sin(a), math.cos(a), 0)) * R.uniform(-.55, .55) + Vector((0, 0, 1)); oc = .36 + .30 * t
+                b.card(p, d, roll, w, L, tile, tuple(x * lum for x in col), NEEDLE, (R.random(), .22 + .5 * t, oc + .30, slot), p - Vector((0, 0, 1.1)), .26 * (1 - t), 3 if lod == 0 else 2 if lod == 1 else 1, .5)
+                if lod == 0 and L > 1.: m = p + d.normalized() * L * .45; b.card(m, d + Vector((R.uniform(-.5, .5), R.uniform(-.5, .5), -.55)), roll, L * .42, L * .52, tile, tuple(x * lum * .85 for x in col), NEEDLE, (R.random(), .4, oc + .15, slot), p, .2, 1, .4)
+        b.card(ax(.93), Vector((0, 0, 1)), Vector((1, 0, 0)), .5, H * .085, tile, col, NEEDLE, (0, .8, 1, slot), None, 0, 1, 0); b.card(ax(.93), Vector((0, 0, 1)), Vector((0, 1, 0)), .5, H * .085, tile, col, NEEDLE, (0, .8, 1, slot), None, 0, 1, 0); done(b, f"{name}_lod{lod}")
+
+
+# ------------------------------------------------------------------ forest floor
+NOTINT = .97
+def understory():
+    for lod in (0, 1):
+        R.seed(5); b = B(); n = 11 if lod == 0 else 6
+        for i in range(n):
+            a = i * 2.399; L = R.uniform(.62, 1.02); d = Vector((math.cos(a), math.sin(a), R.uniform(.75, 1.6))); lum = R.uniform(.75, 1.15); b.card(Vector((math.cos(a) * .05, math.sin(a) * .05, -.02)), d, Vector((0, 0, 1)), L * .46 * (1 if lod == 0 else 1.5), L, "fern", (.115 * lum, .190 * lum, .042 * lum), NEEDLE, (R.random(), .7, .62 + .3 * R.random(), .5), Vector((0, 0, -.6)), .42, 4 if lod == 0 else 2, .5)
+        done(b, f"fern_lod{lod}")
+        for nm, tile, h in (("foxglove", "foxglove", 1.05), ("umbel", "umbel", .78)):
+            R.seed(8); b = B()
+            for i in range(5 if lod == 0 else 2): a = i * 1.1; b.card(Vector((math.cos(a * 2) * .14, math.sin(a * 2) * .14, -.03)), Vector((R.uniform(-.1, .1), R.uniform(-.1, .1), 1)), Vector((math.sin(a), math.cos(a), 0)), .9, h * R.uniform(.8, 1.1), tile, (1, 1, 1), LEAF, (0, .75, .9, NOTINT), Vector((0, 0, -.8)), 0, 2 if lod == 0 else 1, .6)
+            done(b, f"{nm}_lod{lod}")
+        for nm, tile, col, slot, r, h, n, cs in (("shrub", "shrub", (.095, .135, .040), .4, .75, 1.05, 34, .72), ("shrub2", "bush", (.112, .132, .044), .1, .95, 1.35, 38, .80), ("ivybush", "broad", (.100, .155, .045), NOTINT - .3, .55, .55, 13, .62)):
+            R.seed(len(nm) * 7); b = B(); k = n if lod == 0 else n // 3
+            for i in range(k):
+                a, u = R.uniform(0, 6.283), R.uniform(-.1, 1.) ; rr = math.sqrt(max(0, 1 - max(0, u) ** 2)) * R.uniform(.45, 1.); p = Vector((math.cos(a) * rr * r, math.sin(a) * rr * r, h * .5 * (1 + u * .8) - .1)); d = Vector((math.cos(a) * (.4 + rr), math.sin(a) * (.4 + rr), .5 + u)).normalized(); s = cs * (1 if lod == 0 else 1.7) * R.uniform(.75, 1.2); lum = R.uniform(.72, 1.15)
+                b.card(p - d * s * .5, d, Vector((R.uniform(-1, 1), R.uniform(-1, 1), .6)), s, s, tile, tuple(x * lum for x in col), LEAF, (.35 + .65 * R.random(), .6, .40 + .6 * max(0, min(1, p.z / h)), slot), Vector((0, 0, -.1)), .1, 1, .7)
+            done(b, f"{nm}_lod{lod}")
+        R.seed(3); b = B()
+        for i in range(8 if lod == 0 else 4): a = i / 8 * 3.14 + R.uniform(-.2, .2); p = Vector((R.uniform(-.3, .3), R.uniform(-.3, .3), -.04)); lum = R.uniform(.8, 1.15); b.card(p, Vector((R.uniform(-.2, .2), R.uniform(-.2, .2), 1)), Vector((math.cos(a), math.sin(a), 0)), 1.05, R.uniform(.62, .95), "tallgrass", (.165 * lum, .185 * lum, .062 * lum), LEAF, (0, .85, .80, .92), Vector((0, 0, -.8)), .05, 2 if lod == 0 else 1, .8)
+        done(b, f"tallgrass_lod{lod}")
+        R.seed(6); b = B(); mossy = (.80, .86, .52); b.limb([(-2.6, 0, .20), (-1.2, .06, .24), (0, 0, .22), (1.4, -.05, .19), (2.5, .02, .15)], [.27, .29, .26, .24, .20], "bark", (.8, .78, .68), 10 if lod == 0 else 6, (0, 0), occ=.8)
+        for x, a in ((-1.4, .5), (.6, -.7), (1.7, .9)): b.limb([(x, 0, .25), (x + .25, math.sin(a) * .5, .75)], [.07, .02], "bark", (.8, .78, .68), 5, (0, 0))
+        if lod == 0:
+            for i in range(9): x = R.uniform(-2.3, 2.3); b.card(Vector((x, R.uniform(-.15, .15), .40)), Vector((R.uniform(-.6, .6), R.uniform(-.8, .8), .8)), Vector((0, 0, 1)), .3, .42, "fern", (.10, .16, .035), NEEDLE, (0, .3, .9, .5), None, .3, 2, 0)
+        done(b, f"log_lod{lod}"); b = B(); b.limb([(0, 0, -.2), (0, 0, .15), (.02, 0, .62)], [.50, .36, .31], "bark", (.8, .76, .64), 11 if lod == 0 else 6, (0, 0), occ=.8); c = cyl("c", .31, .02, (.02, 0, .62), "Z", seg=11); b.add(c, (.34, .25, .15), SOLID, (0, 0, .9, 0)); done(b, f"stump_lod{lod}")
+
+
+def cliffs():
+    from mathutils import noise
+    for name, seed, sz in (("cliff_a", 3, (3.3, 2.5, 3.6)), ("cliff_b", 21, (2.6, 2.1, 2.7)), ("cliff_c", 40, (4.4, 2.6, 2.4))):
+        for lod, lv in enumerate((5, 3)):
+            me = bpy.data.meshes.new("r"); bm = bmesh.new(); bmesh.ops.create_icosphere(bm, subdivisions=lv, radius=1); R.seed(seed); pl = []
+            for _ in range(20): a = R.uniform(0, 6.283); n = Vector((math.cos(a), math.sin(a), R.choice((R.uniform(-.12, .18), R.uniform(-.12, .18), R.uniform(.5, 1.4))))).normalized(); pl.append((n, R.uniform(.55, .90)))
+            for v in bm.verts:
+                p = v.co.copy()
+                for n, d in pl:
+                    k = p.dot(n) - d
+                    if k > 0: p -= n * k * .96
+                # vertical fractures and bedding steps
+                fr = abs(noise.noise(Vector((p.x * 2.3 + seed, p.y * 2.3, p.z * .35)))); p *= 1 - .20 * max(0, .16 - fr) / .16; p *= 1 + .10 * noise.noise(p * 2.1 + Vector((seed, 0, 0))) + .035 * noise.noise(p * 7 + Vector((0, seed, 0))); v.co = Vector((p.x * sz[0], p.y * sz[1], p.z * sz[2] + sz[2] * .55))
+            bm.to_mesh(me); bm.free(); o = link(bpy.data.objects.new("r", me)); smooth_angle(o, 34); b = B(); b.add(o, (1, 1, 1), TEX_, lambda p, s=sz: (0, 0, min(1, .38 + .62 * max(0, p.z / s[2])), 1), "rock", .12); done(b, f"{name}_lod{lod}")
+
+
+def pylon():
+    """Single-tower cable-stayed bridge head: two raked legs, cross beams, seven stay pairs per side."""
+    b = B(); con = (.40, .395, .38); E = 5.0; H = 31.
+    for s in (-1, 1):
+        rows = []
+        for i in range(9): t = i / 8; x = s * (E + 1.35 - 2.7 * t ** 1.2); w, d = .95 - .35 * t, 1.5 - .5 * t; z = -1.6 + (H + 1.6) * t; rows.append([Vector((x + a * w * .5, c * d * .5, z)) for a, c in ((-1, -.8), (-.8, -1), (.8, -1), (1, -.8), (1, .8), (.8, 1), (-.8, 1), (-1, .8))])
+        o = grid_loft("leg", rows, closed_u=True, cap=True); recalc(o); smooth_angle(o, 30); b.add(o, con, TEX_, lambda p: (0, 0, .75 + .25 * min(1, max(0, p.z / 8)), 1), "rock", .10)
+        for y in (-.78, .78): b.add(tube("led", [Vector((s * (E + 1.35 - 2.7 * t ** 1.2), y * (1 - .33 * t), -1.6 + (H + 1.6) * t)) for t in (.12, .3, .5, .7, .9)], .035, None, 5), (1., .88, .66), GLOW, (0, 0, 1, .9))
+        for k in range(8):
+            for sg in (-1, 1):
+                top = Vector((s * (E - 1.15 + .02 * k), sg * .45, H - 1.0 - k * 1.55)); bot = Vector((s * (E + .62), sg * (58 - k * 6.6), .35)); b.add(tube("stay", [top, bot], .062, None, 6), (.70, .70, .68), SOLID, (0, 0, 1, 0)); q = bot.lerp(top, .045); b.add(tube("sock", [bot, q], .13, None, 8), (.055, .056, .06), SOLID, (0, 0, 1, 0)); b.add(tube("band", [q, bot.lerp(top, .052)], .125, None, 8), (.75, .42, .06), SOLID, (0, 0, 1, 0)); b.add(box("anc", (.62, 1.3, .42), (s * (E + .66), bot.y, .20), bev=.03, seg=1), con, TEX_, (0, 0, .9, 1), "rock", .2)
+    for z, w in ((-1.0, 2 * E + 2.2), (H - 13, 2 * E - .4), (H - .6, 2 * E - 2.2)): b.add(box("beam", (w, 1.1, 1.0), (0, 0, z), bev=.08), con, TEX_, (0, 0, .9, 1), "rock", .12)
+    done(b, "pylon_lod0")
+    b = B(); rows = [[Vector((math.sin(a) * w, y, .15 + (1 - math.cos(a)) * .5 * h - .35)) for a in [(-1.35 + i / 8 * 2.7) for i in range(9)]] for y, w, h in ((-3.2, .85, .9), (-1.5, 1.15, 1.), (.8, 1.1, 1.), (2.6, .6, 1.1), (3.7, .04, 1.4))]; o = grid_loft("hull", rows); so = o.modifiers.new("s", "SOLIDIFY"); so.thickness = .06; apply_mods(o); recalc(o); b.add(o, (.78, .77, .73)); b.add(box("deck", (1.5, 4.2, .08), (0, -.4, .42), bev=.02), (.42, .27, .15)); b.add(box("cab", (1.1, 1.7, .5), (0, .2, .66), bev=.12), (.80, .79, .76)); b.add(cyl("mast", .05, 9, (0, .8, 4.9), "Z", seg=8), (.7, .7, .7), METAL)
+    b.add(obj_from("sail", [(0, .7, 1.2), (.18, -1.2, 1.25), (.05, -2.9, 1.3), (.05, .7, 9.2), (.10, -.4, 5.4)], [(0, 1, 4), (1, 2, 4), (0, 4, 3), (4, 2, 3)]), (.86, .84, .78)); b.add(obj_from("jib", [(0, 3.5, .8), (.22, 1.6, 1.1), (0, .95, 7.6)], [(0, 1, 2)]), (.88, .86, .80)); done(b, "boat_lod0")
+
+
 # ------------------------------------------------------------------ undergrowth and stones
 def tuft(name, seed, n, w, h, tile, col, cls, slot, spread, glow=0):
     for lod, q in enumerate((1., .5)):
@@ -218,16 +326,16 @@ def rocks():
 # ------------------------------------------------------------------ road furniture (+Y is the driving direction)
 def furniture():
     G, W, K, AL = (.50, .52, .53), (.82, .82, .80), (.035, .035, .038), (.62, .63, .64)
-    b = B(); prof = [(.0, .155), (.055, .110), (.055, .055), (.012, .022), (.012, -.022), (.055, -.055), (.055, -.110), (.0, -.155)]
-    o = grid_loft("w", [[Vector((-x - .02, y, .60 + z)) for x, z in prof] for y in (-2., 2.)]); s = o.modifiers.new("s", "SOLIDIFY"); s.thickness = .006; apply_mods(o); recalc(o); smooth_angle(o, 30); b.add(o, G, METAL)
-    for y in (-1, 1): b.add(box("p", (.10, .06, 1.15), (.06, y, .18), bev=.006, seg=1), (.40, .41, .42), METAL)
-    b.add(box("r", (.012, .05, .09), (-.085, 0, .60), bev=0), (1., .45, .08), REFLECT); done(b, "rail_lod0")
+    b = B(); prof = [(.0, .185), (.020, .172), (.075, .135), (.088, .105), (.075, .070), (.018, .030), (.018, -.030), (.075, -.070), (.088, -.105), (.075, -.135), (.020, -.172), (.0, -.185)]
+    o = grid_loft("w", [[Vector((-x - .02, y, .66 + z)) for x, z in prof] for y in (-2., 2.)]); s = o.modifiers.new("s", "SOLIDIFY"); s.thickness = .006; apply_mods(o); recalc(o); smooth_angle(o, 30); b.add(o, (.33, .34, .345), METAL)
+    for y in (-1, 1): b.add(box("p", (.12, .09, 1.35), (.075, y, .20), bev=.008, seg=1), (.20, .205, .21), METAL); b.add(cyl("bolt", .022, .02, (-.045, y, .66), "X", seg=8), (.45, .46, .47), METAL)
+    b.add(box("r", (.05, .055, .10), (-.02, 0, .90), bev=0), (.88, .88, .85), REFLECT); done(b, "rail_lod0")
     b = B(); b.add(box("p", (.11, .035, 1.05), (0, 0, .52), bev=.012), W); b.add(box("k", (.114, .039, .20), (0, 0, .84), (0, .28, 0), bev=.004, seg=1), K)
     for y, c in ((-.0215, (1., .62, .15)), (.0215, (1., 1., 1.))): b.add(box("r", (.045, .004, .14), (0, y, .84), bev=0), c, REFLECT)
     done(b, "post_lod0")
     for nm, s in (("sign_left", -1), ("sign_right", 1)):
-        b = B(); b.add(box("b", (.74, .02, .74), (0, 0, 1.25), bev=.02), (.75, .74, .70)); b.add(cyl("p", .032, 1.7, (0, .035, .75), "Z", seg=10), G, METAL)
-        for k in range(1): o = prism2([(-.13, .30), (.05, .30), (.24, 0), (.05, -.30), (-.13, -.30), (.06, 0)], s, 1.25); b.add(o, (.62, .06, .04))
+        b = B(); b.add(box("b", (.86, .02, .86), (0, 0, 1.32), bev=.03), (.022, .022, .024)); b.add(box("bk", (.90, .012, .90), (0, .008, 1.32), bev=.03), (.55, .56, .56), METAL); b.add(cyl("p", .032, 1.7, (0, .035, .75), "Z", seg=10), G, METAL)
+        for k in range(1): o = prism2([(-.20, .33), (.02, .33), (.28, 0), (.02, -.33), (-.20, -.33), (.06, 0)], s, 1.32); b.add(o, (.92, .55, .02), REFLECT)
         done(b, nm + "_lod0")
     b = B(); b.add(box("b", (2.3, .03, 1.25), (0, 0, 2.35), bev=.05), (.030, .16, .20)); b.add(box("b2", (2.22, .032, 1.17), (0, -.001, 2.35), bev=.045), (.72, .74, .72)); b.add(box("b3", (2.16, .034, 1.11), (0, -.002, 2.35), bev=.04), (.030, .16, .20))
     for x in (-.75, .75): b.add(cyl("p", .045, 3.1, (x, .05, 1.35), "Z", seg=12), G, METAL)
@@ -345,11 +453,11 @@ AL2 = (.55, .56, .57)
 
 
 reset()
-broadleaf("oak", 11, 10.5, .42, 4.6, 6.1, "oak", "bark", (.112, .150, .040), .0, 2, 760, 1.55, .30)
-broadleaf("birch", 23, 12.0, .17, 2.5, 7.4, "birch", "bark_birch", (.150, .190, .055), .3, 2, 520, 1.15, .42)
-broadleaf("maple", 35, 11.0, .30, 3.9, 6.6, "maple", "bark", (.120, .165, .045), .6, 2, 640, 1.45, .32)
-conifer("spruce", 3, 16.0, .24, "spruce", "bark_pine", (.052, .088, .046), .1, 1.0, 3.3, 30, 9, .24, lambda t: (1 - t) ** .88)
-pine(); acacia(); alien()
+forest_tree("oak", 11, 17.5, .46, .26, 6.4, 13, "oak", "bark", (.098, .132, .036), .0, .90, 11)
+forest_tree("birch", 23, 16.5, .19, .24, 3.7, 16, "birch", "bark_birch", (.140, .172, .050), .3, .74, 9, .62)
+forest_tree("maple", 37, 18.5, .38, .24, 5.6, 14, "maple", "bark", (.112, .150, .042), .6, .86, 11, .60, (.92, .92, .90))
+spruce_tree("spruce", 3, 21.0, .30, 3.5, 34, 9, (.040, .070, .036), .1)
+pine(); acacia(); alien(); understory(); cliffs(); pylon()
 tuft("bush", 2, 11, 1.5, 1.25, "bush", (.105, .145, .045), LEAF, .4, .42); tuft("heather", 4, 9, .85, .55, "heather", (.180, .120, .110), NEEDLE, .8, .38); tuft("sage", 6, 9, .95, .75, "sage", (.230, .240, .165), NEEDLE, .7, .30)
 rocks(); furniture(); buildings()
 for lod, (n, seg) in enumerate(((9, 3), (5, 2))):  # grass tuft from real blades

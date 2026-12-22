@@ -83,8 +83,8 @@ class Stream {
         const mountain = biome.w[2]! * 0.35 + biome.w[1]! * 0.12;
         const noLake = p.planet === 'mars' || p.planet === 'moon' || biome.w[4]! > 0.5;
         const type: FeatureType = r < 0.32 + mountain ? 'tunnel' : noLake || r < 0.68 ? 'bridge' : 'lake';
-        const half = type === 'bridge' ? rng.range(36, 84) : type === 'tunnel' ? rng.range(70, 190) : rng.range(150, 330);
-        const size = type === 'bridge' ? rng.range(15, 34) : type === 'tunnel' ? rng.range(34, 62) : rng.range(120, 260);
+        const half = type === 'bridge' ? (rng.next() < 0.6 ? 66 : rng.range(36, 58)) : type === 'tunnel' ? rng.range(70, 190) : rng.range(190, 420);
+        const size = type === 'bridge' ? rng.range(15, 34) : type === 'tunnel' ? rng.range(34, 62) : rng.range(170, 420);
         const lead = type === 'lake' ? 60 : 130;
         const kf = type === 'tunnel' ? rng.range(-1, 1) / 900 : type === 'lake' ? rng.range(-1, 1) / 700 : 0;
         const side = rng.next() < 0.5 ? -1 : 1;

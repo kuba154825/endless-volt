@@ -10,6 +10,8 @@ import { EARTH_ENV, newControls, Vehicle, type Environment } from '../physics/ve
 import { CarModel } from '../render/car';
 import { Bolt, Fall, Spray } from '../render/particles';
 import { Post } from '../render/post';
+import { Probe } from '../render/probe';
+import { uOrgY } from '../render/surfaces';
 import { Props } from '../render/props';
 import { Screens, type Telemetry } from '../render/screens';
 import { U } from '../render/shared';
@@ -41,8 +43,8 @@ export class Game {
   readonly camera = new THREE.PerspectiveCamera(62, 1, 0.05, 16000);
   readonly climate = new Climate(); readonly vehicle = new Vehicle(); readonly car = new CarModel(); readonly auto = new Autodrive(); readonly audio = new Audio(); readonly cams = new Cameras(); readonly traffic = new Traffic(); readonly screens = new Screens();
   readonly world: World; readonly props: Props; readonly ui: Ui; readonly input: Input;
-  private readonly sky: Sky; private readonly post: Post; private readonly sun = new THREE.DirectionalLight(0xffffff, 1); private readonly ground: GameGround;
-  private readonly rain: Fall; private readonly snow: Fall; private readonly leaves: Fall; private readonly dust: Fall; private readonly motes: Fall; private readonly spray = new Spray(); private readonly bolt = new Bolt();
+  private readonly sky: Sky; private readonly post: Post; private readonly suns = [0, 1, 2].map(() => new THREE.DirectionalLight(0xffffff, 1)); private probe: Probe; private probeAcc = 0; private readonly sunCol = new THREE.Color(); private readonly ground: GameGround;
+  private readonly rain: Fall; private readonly snow: Fall; private leaves: Fall; private readonly dust: Fall; private readonly motes: Fall; private readonly spray = new Spray(); private readonly bolt = new Bolt();
   readonly controls = newControls(); private readonly drive: Drive = { throttle: 0, brake: 0, steer: 0, analog: false };
   private env: Environment = { ...EARTH_ENV };
   private steer = 0; private thr = 0; private brk = 0; private acc = 0; private reverse = false; private still = 0; private lights = 0; lightMode: 'auto' | 'on' | 'off' = 'auto';
@@ -63,15 +65,16 @@ export class Game {
     U.uRev.value = r.capabilities.reversedDepthBuffer ? 1 : 0; if (!U.uRev.value) this.camera.near = 0.09;
     const t = makeNoiseTextures(); U.uNoise.value = t.noise; U.uDetail.value = t.detail;
     this.sky = new Sky(r, q.clouds); this.post = new Post(r, q.samples);
-    this.world = new World({ terrainRadius: q.terrain, roadAhead: q.road, treeRadius: q.trees, grassRadius: q.grass ? q.grass + 24 : 0, splitK: q.split }, {
+    this.world = new World({ terrainRadius: q.terrain, roadAhead: q.road, treeRadius: q.trees, grassRadius: q.grass ? q.grass + 24 : 0, underRadius: q.under + 20, splitK: q.split }, {
+      underReady: c => this.props.underReady(c), underGone: c => this.props.underGone(c),
       scatterReady: c => this.props.scatterReady(c), scatterGone: c => this.props.scatterGone(c), grassReady: c => this.props.grassReady(c), grassGone: c => this.props.grassGone(c),
       roadReady: (i, d) => { this.props.roadReady(i, d); this.addRails(i, d.inst, d.ox, d.oz); }, roadGone: i => { this.props.roadGone(i); this.rails.delete(i); this.mergeRails(); },
     });
     this.props = new Props(this.world, { lod0: q.lod0, lod1: q.lod1, grass: q.grass, grassDensity: q.grassDensity, far: q.far });
     this.ground = new GameGround(this.climate); this.ground.tunnelAt = x => this.world.isInTunnel(x);
-    const sc = this.sun.shadow; this.sun.castShadow = true; sc.mapSize.set(q.shadow, q.shadow); sc.bias = -0.00025; sc.normalBias = 0.035; sc.radius = 2.2; this.shadowRange(q.shadowRange);
-    this.rain = new Fall('rain', q.fall, [46, 22, 46]); this.snow = new Fall('snow', q.fall, [34, 18, 34]); this.leaves = new Fall('leaf', 170, [40, 12, 40]); this.dust = new Fall('dust', 130, [60, 14, 60]); this.motes = new Fall('spark', 220, [30, 9, 30]);
-    this.scene.add(this.sky.dome, this.world.group, this.props.group, this.car.root, this.sun, this.sun.target, this.rain.mesh, this.snow.mesh, this.leaves.mesh, this.dust.mesh, this.motes.mesh, this.spray.mesh, this.bolt.mesh, this.traffic.group);
+    this.probe = new Probe(r, q.probe); this.shadowSetup(); this.props.shadowCams = this.suns.map(l => l.shadow.camera); this.post.flags = { ao: q.ao, shafts: q.shafts, blur: q.blur * 0.8, ssrFull: q.ssrFull };
+    this.rain = new Fall('rain', q.fall, [46, 22, 46]); this.snow = new Fall('snow', q.fall, [34, 18, 34]); this.leaves = new Fall('leaf', q.leaves, [44, 15, 44]); this.dust = new Fall('dust', 130, [60, 14, 60]); this.motes = new Fall('spark', 220, [30, 9, 30]);
+    this.scene.add(this.sky.dome, this.world.group, this.props.group, this.car.root, ...this.suns, ...this.suns.map(x => x.target), this.rain.mesh, this.snow.mesh, this.leaves.mesh, this.dust.mesh, this.motes.mesh, this.spray.mesh, this.bolt.mesh, this.traffic.group);
     this.car.screens.driver.map = this.screens.driver; this.car.screens.center.map = this.screens.center;
     this.input = new Input(canvas);
     this.ui = new Ui(s, { change: k => this.changed(k), setHour: h => { this.climate.hour = h % 24; }, setSeason: x => this.climate.setSeason(x), setWeather: w => this.climate.setWeather(w), climate: () => ({ hour: this.climate.hour, season: this.climate.seasonName, weather: this.climate.weather }), key: c => this.key(c), capture: () => this.capture(), photoFov: v => { this.cams.free.fov = v; }, photoExposure: v => { this.photoEv = v; } });
@@ -83,7 +86,10 @@ export class Game {
     this.climate.timeScale = s.dayCycle ? 1 : 0; this.climate.cycleSeasons = s.seasonCycle; this.climate.autoWeather = s.autoWeather;
     this.resize(); this.newWorld();
   }
-  private shadowRange(r: number): void { Object.assign(this.sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 900 }); this.sun.shadow.camera.updateProjectionMatrix(); }
+  private shadowSetup(): void {
+    const q = PRESETS[this.settings.quality];
+    this.suns.forEach((l, i) => { const sh = l.shadow, R = q.cascades[i]!; l.castShadow = true; sh.mapSize.set(q.shadow, q.shadow); sh.map?.dispose(); sh.map = null; sh.autoUpdate = false; sh.needsUpdate = true; sh.bias = [-0.00012, -0.0003, -0.0009][i]!; sh.normalBias = [0.012, 0.05, 0.22][i]!; sh.radius = [2.4, 1.6, 1.2][i]!; Object.assign(sh.camera, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 760 }); sh.camera.updateProjectionMatrix(); });
+  }
   private params(): WorldParams { const s = this.settings; return { seed: s.seed, planet: s.planet, biome: s.biome, roadWidth: s.roadWidth, curviness: s.curviness, hilliness: s.hilliness, density: s.density }; }
 
   /** Build a new world and put the car at its start. */
@@ -92,7 +98,7 @@ export class Game {
     this.world.reset(this.params()); this.ground.terrain = this.world.terrain; this.climate.setPlanet(s.planet); this.sky.setPlanet(p);
     this.env = { gravity: p.gravity, airDensity: p.airDensity, ambientC: p.tempC, gripScale: p.gripScale, insulation: p.insulation, windX: 0, windZ: 0 };
     this.placeOnRoad(atS); this.envAge = 999; this.started = false; this.fade = 1; this.fadeTo = 1; this.solidAt.set(1e9, 0); this.car.windshield?.clear();
-    this.vehicle.recharge(); this.world.rebase(this.vehicle.position.x + 5e3, 0, 0); this.syncOrigin();
+    this.probe.reset(); this.vehicle.recharge(); this.world.rebase(this.vehicle.position.x + 5e3, 0, 0); this.syncOrigin();
     try { history.replaceState(null, '', shareUrl(s)); } catch { /* sandboxed frames cannot change the address */ }
     saveSettings(s);
   }
@@ -105,13 +111,15 @@ export class Game {
   private doReset(): void {
     const v = this.vehicle; this.world.terrain.road.nearest(v.position.x, v.position.z, 400, this.rp); const s = this.rp.s; this.placeOnRoad(s); v.recharge(); this.audio.chime('reset'); this.ui.toast('Recharged · 100%'); this.fadeTo = 0;
   }
-  private syncOrigin(): void { this.world.reposition(); this.props.rebased(); }
+  private syncOrigin(): void { this.world.reposition(); this.props.rebased(); this.post.cut(); this.suns.forEach(l => { l.shadow.needsUpdate = true; }); uOrgY.value = this.world.origin.y; this.forceShadows = true; }
+  private forceShadows = true;
 
   async load(): Promise<void> {
     const r = this.renderer, base = import.meta.env.BASE_URL, ktx = new KTX2Loader().setTranscoderPath(`${base}basis/`).setWorkerLimit(2).detectSupport(r), g = new GLTFLoader().setKTX2Loader(ktx).setMeshoptDecoder(MeshoptDecoder);
     const props = Promise.all([ktx.loadAsync(`${base}assets/foliage.ktx2`), g.loadAsync(`${base}assets/scenery.glb`)]).then(([f, s]) => { f.colorSpace = THREE.SRGBColorSpace; f.anisotropy = 4; this.props.load(s.scene, f, r); });
+    const ground = (async () => { const names = ['forest', 'moss', 'meadow', 'rock', 'asphalt', 'dirt']; for (const [k, u] of [['c', U.uGC], ['n', U.uGN]] as const) u.value = stack(await Promise.all(names.map(n => ktx.loadAsync(`${base}assets/ground/${n}_${k}.ktx2`))), k === 'c'); })();
     const car = await g.loadAsync(`${base}assets/car_lod0.glb`); this.car.load(car.scene, r); this.mirrors();
-    await props; await r.compileAsync(this.scene, this.camera).catch(() => undefined);
+    await props; await ground; await r.compileAsync(this.scene, this.camera).catch(() => undefined);
     this.ready = true;
     void Promise.all([g.loadAsync(`${base}assets/car_lod1.glb`), g.loadAsync(`${base}assets/car_lod2.glb`)]).then(l => { this.traffic.load(l.map(x => x.scene)); ktx.dispose(); });
   }
@@ -132,8 +140,8 @@ export class Game {
     saveSettings(s);
   }
   setQuality(q: Quality): void {
-    const p = PRESETS[q]; this.settings.quality = q; this.scale = 1; this.post.samples = p.samples; Object.assign(this.world.q, { terrainRadius: p.terrain, roadAhead: p.road, treeRadius: p.trees, grassRadius: p.grass ? p.grass + 24 : 0, splitK: p.split });
-    this.props.setQuality({ lod0: p.lod0, lod1: p.lod1, grass: p.grass, grassDensity: p.grassDensity, far: p.far }); this.shadowRange(p.shadowRange); const sh = this.sun.shadow; sh.mapSize.set(p.shadow, p.shadow); sh.map?.dispose(); sh.map = null; this.newWorld(this.ground.s); this.resize(true);
+    const p = PRESETS[q]; this.settings.quality = q; this.scale = 1; this.post.samples = p.samples; Object.assign(this.world.q, { terrainRadius: p.terrain, roadAhead: p.road, treeRadius: p.trees, grassRadius: p.grass ? p.grass + 24 : 0, underRadius: p.under + 20, splitK: p.split });
+    this.props.setQuality({ lod0: p.lod0, lod1: p.lod1, grass: p.grass, grassDensity: p.grassDensity, far: p.far }); this.shadowSetup(); this.post.flags = { ao: p.ao, shafts: p.shafts, blur: p.blur * 0.8, ssrFull: p.ssrFull }; this.probe = new Probe(this.renderer, p.probe); this.scene.remove(this.leaves.mesh); this.leaves.mesh.geometry.dispose(); this.leaves = new Fall('leaf', p.leaves, [44, 15, 44]); this.scene.add(this.leaves.mesh); this.newWorld(this.ground.s); this.resize(true);
   }
   private key(c: string): void {
     const s = this.settings, u = this.ui;
@@ -247,46 +255,58 @@ export class Game {
     const cam = this.cams, inside = cam.inside && !this.photo;
     if (w.rebase(cam.pos.x, cam.pos.y, cam.pos.z)) { this.v1.copy(w.origin); this.syncOrigin(); this.spray.shift(this.v2.subVectors(this.v1, this.oldOrigin)); } this.oldOrigin.copy(w.origin);
     this.camera.position.subVectors(cam.pos, w.origin); this.camera.quaternion.copy(cam.quat); if (Math.abs(this.camera.fov - cam.fov) > 0.01) { this.camera.fov = cam.fov; this.camera.updateProjectionMatrix(); } this.camera.updateMatrixWorld(true);
-    U.uEye.value.copy(this.camera.position); this.props.update(cam.pos.x, cam.pos.y, cam.pos.z); U.uBiome.value.set(this.biome[1]!, this.biome[2]!, this.biome[3]!, this.biome[4]!);
+    U.uEye.value.copy(this.camera.position); this.props.setView(this.camera); this.props.update(cam.pos.x, cam.pos.y, cam.pos.z); U.uBiome.value.set(this.biome[1]!, this.biome[2]!, this.biome[3]!, this.biome[4]!);
     // --- wind, weather uniforms
     const gust = 0.75 + 0.25 * Math.sin(this.time * 0.31) * Math.sin(this.time * 0.17), ws = n.wind * (P.airDensity > 0.001 ? 1 : 0), wx = Math.cos(0.7), wz = Math.sin(0.7); this.env.windX = wx * ws * gust * 2.2; this.env.windZ = wz * ws * gust * 2.2; this.env.ambientC = c.tempC; if (dt > 0) this.time += dt;
-    U.uTime.value = this.time % 3600; U.uWind.value.set(wx, wz, P.atmosphere > 0 ? ws * gust * Math.min(1.2, 0.4 + P.airDensity * 0.5) : 0, 0); U.uSeason.value = P.seasons ? c.season : 1; U.uSnow.value = c.snowCover; U.uWet.value = c.wet; U.uPuddle.value = c.puddle; U.uRain.value = n.rain; U.uIndoor.value = under; U.uSsr.value = q.ssr && c.wet > 0.05 ? 1 : 0;
+    U.uTime.value = this.time % 3600; U.uWind.value.set(wx, wz, P.atmosphere > 0 ? ws * gust * Math.min(1.2, 0.4 + P.airDensity * 0.5) : 0, 0); U.uSeason.value = P.seasons ? c.season : 1; U.uSnow.value = c.snowCover; U.uWet.value = c.wet; U.uPuddle.value = c.puddle; U.uRain.value = n.rain; U.uIndoor.value = under; const wood = P.seasons ? clamp(this.biome[1]! + 0.55 * this.biome[2]! + 0.25 * this.biome[0]!, 0, 1) : 0; U.uDamp.value = wood * (1 - c.snowCover) * 0.92; U.uSsr.value = q.ssr && Math.max(c.wet, U.uDamp.value) > 0.05 ? 1 : 0;
     // --- light
     const day = clamp((c.sunDir.y + 0.1) / 0.4, 0, 1), night = smooth(-c.sunDir.y, -0.10, 0.09); U.uNight.value = P.id === 'moon' ? night : Math.max(night, n.over * 0.35 * (1 - day)); U.uSunDir.value.copy(c.sunDir);
     const de = this.biome[4]!, sn = c.snowCover; this.col.setRGB(...(P.id === 'earth' ? [(0.12 + 0.24 * de) * (1 - sn) + 0.7 * sn, (0.125 + 0.10 * de) * (1 - sn) + 0.72 * sn, (0.075 + 0.05 * de) * (1 - sn) + 0.78 * sn] : [U.uPal.value[0]!.r * 0.8, U.uPal.value[0]!.g * 0.8, U.uPal.value[0]!.b * 0.8]) as [number, number, number]);
     const lum = this.sky.sunColor.g * Math.max(0, c.sunDir.y) * (1 - 0.9 * n.over) * 0.32 + this.sky.ambient.g * 2.2 + 0.004; this.groundCol.copy(this.col).multiplyScalar(lum);
     this.sky.update({ sunDir: c.sunDir, moonDir: c.moonDir, coverage: P.id === 'mars' ? 0.02 : n.cover, overcast: clamp(n.over + n.dust * 0.3, 0, 1), density: n.dens, flash: c.flash, ground: this.groundCol, starRotation: (c.hour / 24) * 6.283 }, dt, this.env.windX * 4 + 6, this.env.windZ * 4, !this.started);
-    const useMoon = this.sky.sunColor.r + this.sky.sunColor.g < 0.06, src = useMoon ? c.moonDir : c.sunDir, L = useMoon ? this.sky.moonColor : this.sky.sunColor, vis = 1 - 0.97 * clamp(n.over * 1.08 + n.dust * 0.55, 0, 1); this.sun.color.copy(L).multiplyScalar(vis); if (src.y < 0.01) this.sun.color.multiplyScalar(clamp(src.y / 0.01, 0, 1)); U.uSunCol.value.copy(this.sky.sunColor).multiplyScalar(vis);
-    if (c.flash > 0.02) this.sun.color.addScalar(c.flash * 2.2 * (0.3 + night)); U.uCloud.value.z = n.cover; U.uCloud.value.w = P.id === 'earth' || P.id === 'nyx' ? 0.8 * (1 - n.over) * smooth(n.cover, 0.12, 0.35) : 0;
-    const sc = this.sun.shadow.camera, texel = (sc.right * 2) / this.sun.shadow.mapSize.x, fwd = this.v1.set(0, 0, -1).applyQuaternion(this.camera.quaternion).setY(0).normalize(); this.v2.copy(this.camera.position).addScaledVector(fwd, sc.right * 0.62); if (cam.mode === 3 || cam.mode === 4) this.v2.subVectors(this.base, w.origin);
-    // snap to shadow texels so edges do not crawl
-    const lz = this.v3.copy(src).normalize(), lx = this.tmp1.set(0, 1, 0).cross(lz).normalize(), ly = this.tmp2.copy(lz).cross(lx), ax = Math.round(this.v2.dot(lx) / texel) * texel, ay = Math.round(this.v2.dot(ly) / texel) * texel, az = this.v2.dot(lz); this.sun.target.position.set(0, 0, 0).addScaledVector(lx, ax).addScaledVector(ly, ay).addScaledVector(lz, az); this.sun.position.copy(this.sun.target.position).addScaledVector(lz, 430); this.sun.target.updateMatrixWorld(); this.sun.updateMatrixWorld();
+    const useMoon = this.sky.sunColor.r + this.sky.sunColor.g < 0.06, src = useMoon ? c.moonDir : c.sunDir, L = useMoon ? this.sky.moonColor : this.sky.sunColor, vis = 1 - 0.97 * clamp(n.over * 1.08 + n.dust * 0.55, 0, 1); this.sunCol.copy(L).multiplyScalar(vis); if (src.y < 0.01) this.sunCol.multiplyScalar(clamp(src.y / 0.01, 0, 1)); U.uSunCol.value.copy(this.sky.sunColor).multiplyScalar(vis);
+    if (c.flash > 0.02) this.sunCol.addScalar(c.flash * 2.2 * (0.3 + night)); U.uCloud.value.z = n.cover; U.uCloud.value.w = P.id === 'earth' || P.id === 'nyx' ? 0.8 * (1 - n.over) * smooth(n.cover, 0.12, 0.35) : 0;
+    // cascades: the near one follows the car, the far ones refresh in turn; each keeps the matrix it was drawn with
+    const fwd = this.v1.set(0, 0, -1).applyQuaternion(this.camera.quaternion).setY(0).normalize(), carR = this.v2.subVectors(this.base, w.origin), lz = this.v3.copy(src).normalize(), lx = this.tmp1.set(0, 1, 0).cross(lz).normalize(), ly = this.tmp2.copy(lz).cross(lx);
+    this.suns.forEach((l, i) => {
+      l.color.copy(this.sunCol); const every = [1, 2, 5][i]!; if (!this.forceShadows && this.frame % every !== (i === 2 ? 3 : i === 1 ? 1 : 0)) return; const R = q.cascades[i]!, tx = (R * 2) / q.shadow;
+      this.c0.copy(i === 0 && this.camera.position.distanceTo(carR) < 30 ? carR : this.camera.position).addScaledVector(fwd, i === 0 ? R * 0.35 : R * 0.72);
+      const ax = Math.round(this.c0.dot(lx) / tx) * tx, ay = Math.round(this.c0.dot(ly) / tx) * tx, az = this.c0.dot(lz); l.target.position.set(0, 0, 0).addScaledVector(lx, ax).addScaledVector(ly, ay).addScaledVector(lz, az); l.position.copy(l.target.position).addScaledVector(lz, 380); l.target.updateMatrixWorld(); l.updateMatrixWorld(); l.shadow.needsUpdate = true; this.props.cast(i, l.target.position.x, l.target.position.y, l.target.position.z, R, lx, ly);
+    }); this.forceShadows = false;
     // --- fog
-    const fogD = P.haze * 0.000028 + n.fog * 0.0042 + n.rain * 0.00032 + n.snow * 0.0016 + n.dust * 0.0052, low = P.atmosphere > 0 ? 0.00009 * P.haze + n.fog * 0.004 : 0; U.uFog.value.set(P.atmosphere > 0 ? low : 0, 0.028, this.base.y - w.origin.y, P.atmosphere > 0 ? fogD : 0); if (n.dust > 0.01) U.uFogTint.value.setRGB(1 + 0.15 * n.dust, 1 - 0.12 * n.dust, 1 - 0.28 * n.dust); else U.uFogTint.value.setRGB(1, 1, 1);
+    const fogD = P.haze * 0.000028 + n.fog * 0.0034 + 0.00035 * U.uDamp.value + n.rain * 0.00032 + n.snow * 0.0016 + n.dust * 0.0052, low = P.atmosphere > 0 ? 0.00009 * P.haze + n.fog * 0.004 : 0; U.uFog.value.set(P.atmosphere > 0 ? low : 0, 0.028, this.base.y - w.origin.y, P.atmosphere > 0 ? fogD : 0); if (n.dust > 0.01) U.uFogTint.value.setRGB(1 + 0.15 * n.dust, 1 - 0.12 * n.dust, 1 - 0.28 * n.dust); else U.uFogTint.value.setRGB(1, 1, 1);
     // --- environment map: refreshed on a schedule, never every frame
-    if (this.ready && ++this.envAge > (this.started ? q.envEvery : 6)) { this.envAge = 0; this.scene.environment = this.sky.bakeEnvironment(); } this.scene.environmentIntensity = (1 - 0.88 * under) * (1 + c.flash * 1.4);
+    if (this.ready) {
+      if (q.probeFaces > 0 && this.started) {
+        this.probeAcc += q.probeFaces; const first = !this.probe.texture, k = first ? 6 : Math.floor(this.probeAcc); this.probeAcc %= 1;
+        if (k > 0) { if (first) this.scene.environment = this.sky.bakeEnvironment(); if (this.probe.update(this.scene, this.c0.set(0, 1.25, 0).add(this.v2.subVectors(this.base, w.origin)), k, () => { this.car.root.visible = false; this.props.probe(true); this.fx(false); }, () => { this.car.root.visible = true; this.props.probe(false); this.fx(true); })) this.scene.environment = this.probe.texture; }
+      } else if (++this.envAge > (this.started ? q.envEvery : 6)) { this.envAge = 0; this.scene.environment = this.sky.bakeEnvironment(); }
+    }
+    const live = !!this.probe.texture && q.probeFaces > 0; this.scene.environmentIntensity = (live ? 1.12 : 1 - 0.88 * under) * (1 + c.flash * 1.4);
     // --- car
     const wantLights = this.lightMode === 'on' || (this.lightMode === 'auto' && (day < 0.42 || under > 0.2 || n.fog > 0.4 || n.rain > 0.5 || n.snow > 0.5 || n.dust > 0.4)) ? 1 : 0; this.lights += clamp(wantLights - this.lights, -real * 3, real * 4);
     glassInside.value = inside ? 1 : 0; this.car.pose(this.pos, this.quat, w.origin); const pw = v.powertrain;
     this.car.update(v, { steer: v.steerAngle, throttle: this.controls.throttle, brake: this.controls.brake, braking: this.controls.brake > 0.03 || (v.accelLong < -1.3 && this.controls.throttle < 0.02), reverse: this.reverse, lights: this.lights, indicator: 0, time: this.time, dt, dirt: P.id === 'moon' || P.id === 'mars' ? 0.5 : 0.10 + 0.25 * c.snowCover, snow: clamp(1.1 - Math.abs(v.speed) / 26, 0.15, 1), power: pw.batteryPower }, n.rain, n.snow, P.airDensity / 1.225, P.gravity, c.climateHeat, under > 0.5);
     // --- exposure: partial eye adaptation
     const sceneL = this.sky.sunColor.g * Math.max(0, c.sunDir.y) * vis + this.sky.ambient.g * 3.4 * (1 - 0.25 * n.over) + this.sky.moonColor.g * Math.max(0, c.moonDir.y) * 1.2 + 0.03 + c.snowCover * 0.9 * day * (0.5 + vis * 3), inTun = sceneL * (1 - under) + 1.1 * under; let ex = clamp(0.60 * (11 / inTun) ** 0.72, 0.40, 9); if (P.id === 'moon') ex = night > 0.5 ? 3 : 0.5; if (P.id === 'titan') ex *= 1.1; if (P.id === 'nyx') ex = Math.min(ex, 5.2); ex *= 1 - 0.30 * clamp(n.dens / 1.4, 0, 1) * day;
+    if (this.post.hasMeter && this.started) { const key = 0.145 + 0.05 * c.snowCover + 0.025 * n.over - 0.045 * night, m = clamp(key / Math.max(this.post.metered, 1e-3), 0.12, 14); ex = clamp(ex ** 0.42 * m ** 0.58, 0.16, P.id === 'nyx' ? 5.2 : 9); }
     this.exposure += (ex - this.exposure) * (this.exposure > 0 && this.started && this.fade < 0.98 ? 1 - Math.exp(-real * 1.7) : 1); this.car.screenGain = 0.95 / this.exposure * (inside ? 1 : 0.8);
     this.weatherFx(dt, P.id, under, night); this.traffic.update(dt, w, g.s, g.d, v.speed, this.lights > 0.4 || night > 0.4 ? 1 : 0);
     if (this.frame % 4 === 0 && this.ready) this.screens.update(this.tele); this.ui.update(this.tele, this.flow, inside, real);
     if (c.thunderIn > 0 && (c.thunderIn -= dt) <= 0) this.audio.thunder(c.thunderPower);
     const wh = v.wheels, contact = wh.some(x => x.contact); this.audio.update({ speed: v.speed, motorRpm: pw.motorOmega * 9.5493, torque: pw.motorTorque, throttle: this.controls.throttle, surface: wh[0]!.ground.type, wet: c.wet * (1 - under), slide: v.gripUsed, contact, rain: n.rain, wind: ws, snow: n.snow, indoor: under, cockpit: inside, airDensity: P.airDensity, wiperPhase: this.car.wiperPhase, night, season: c.season, planet: P.id, biomeForest: this.biome[1]!, indicator: false });
   }
-  private time = 0; private readonly oldOrigin = new THREE.Vector3(); private readonly groundCol = new THREE.Color(); private readonly tmp1 = new THREE.Vector3(); private readonly tmp2 = new THREE.Vector3();
+  private time = 0; private readonly oldOrigin = new THREE.Vector3(); private readonly groundCol = new THREE.Color(); private readonly c0 = new THREE.Vector3(); private readonly tmp1 = new THREE.Vector3(); private readonly tmp2 = new THREE.Vector3();
 
+  private fx(on: boolean): void { for (const m of [this.rain.mesh, this.snow.mesh, this.leaves.mesh, this.dust.mesh, this.motes.mesh, this.spray.mesh]) m.layers.set(on ? 0 : 5); }
   private weatherFx(dt: number, planet: PlanetId, under: number, night: number): void {
     const c = this.climate, n = c.now, P = c.planet, v = this.vehicle, cam = this.cams.pos, d = this.v1.subVectors(cam, this.camPrev); this.camPrev.copy(cam); if (d.length() > 40) d.set(0, 0, 0); const cv = this.v2.copy(d).multiplyScalar(dt > 0 ? 1 / dt : 0), wx = this.env.windX, wz = this.env.windZ, out = 1 - under;
     // ambient light on particles
-    const A = this.col.copy(this.sky.ambient).multiplyScalar(1.15 - 0.5 * n.over).addScalar(0.002); A.r += this.sun.color.r * 0.05; A.g += this.sun.color.g * 0.05; A.b += this.sun.color.b * 0.05; const head = this.lights;
+    const A = this.col.copy(this.sky.ambient).multiplyScalar(1.15 - 0.5 * n.over).addScalar(0.002); A.r += this.sunCol.r * 0.05; A.g += this.sunCol.g * 0.05; A.b += this.sunCol.b * 0.05; const head = this.lights;
     // terminal velocity scales with sqrt(g / rho): Titan's methane falls like snow
     const vt = Math.sqrt((P.gravity / 9.81) / Math.max(0.05, P.airDensity / 1.225)), titan = planet === 'titan', rv = this.v3.set(wx * 1.6, -8.8 * vt, wz * 1.6);
     this.rain.update(dt, n.rain * out, rv, d, cv, A, head, titan ? 2.6 : 1); this.snow.update(dt, n.snow * out, rv.set(wx * 1.5, -1.3 - 0.4 * n.wind, wz * 1.5), d, cv, this.tint.copy(A).multiplyScalar(1.15), head);
-    const s = c.season, au = P.seasons ? clamp(1 - Math.abs(s - 2) * 1.25, 0, 1) : 0, forest = this.biome[1]! + this.biome[0]! * 0.4; this.leaves.mesh.material.uniforms.uTint!.value.setRGB(0.62, 0.30, 0.05); this.leaves.update(dt, au * forest * out * clamp(0.25 + n.wind * 0.3, 0, 1), rv.set(wx * 1.1, -1.0, wz * 1.1), d, cv, this.tint, head);
+    const s = c.season, au = P.seasons ? clamp(1 - Math.abs(s - 2) * 1.25, 0, 1) : 0, forest = this.biome[1]! + this.biome[0]! * 0.4; this.leaves.mesh.material.uniforms.uTint!.value.setRGB(0.62, 0.30, 0.05); this.leaves.update(dt, P.seasons ? clamp((0.16 + 0.84 * au) * (1 - c.snowCover) * forest * out * (0.45 + n.wind * 0.35), 0, 1) : 0, rv.set(wx * 1.3, -0.85, wz * 1.3), d, cv, this.tint.copy(A).multiplyScalar(0.8), head);
     const mars = planet === 'mars'; this.dust.mesh.material.uniforms.uTint!.value.set(mars ? '#d08a5c' : '#ffffff'); this.dust.update(dt, n.dust, rv.set(wx * 4.5, -0.1, wz * 4.5), d, cv, A, head * 0.3);
     const fire = P.id === 'nyx' ? 0.4 + 0.6 * night : P.seasons ? Math.max(night * clamp(1 - Math.abs(s - 1) * 1.5, 0, 1) * (1 - n.rain) * forest * 0.35, (1 - night) * clamp(1 - Math.min(s, 4 - s) * 1.3, 0, 1) * 0.5 * (1 - n.over)) : 0; this.motes.mesh.material.uniforms.uTint!.value.set(P.id === 'nyx' ? '#7dffe9' : night > 0.5 ? '#d9ff70' : '#fff6d8'); this.motes.update(dt, fire * out, rv.set(wx * 0.5, 0.03, wz * 0.5), d, cv, this.tint.setScalar(P.id === 'nyx' || night > 0.5 ? 0.9 : 0.5 * A.g + 0.1), 0);
     // tyre spray
@@ -304,27 +324,34 @@ export class Game {
     this.mirrorRt = new THREE.WebGLRenderTarget(640, 160, { type: THREE.HalfFloatType, samples: 2 });
     for (const [name, off] of [['mirror_inner', 0], ['mirror_glass_L', -0.3], ['mirror_glass_R', 0.3]] as const) {
       const n = this.car.nodes.get(name); let mesh: THREE.Mesh | null = null; n?.traverse(o => { if (o instanceof THREE.Mesh) mesh = o; }); const m = mesh as THREE.Mesh | null; if (!m) continue; const g = m.geometry as THREE.BufferGeometry; g.computeBoundingBox(); const b = g.boundingBox!;
-      m.material = new THREE.ShaderMaterial({ side: THREE.DoubleSide, toneMapped: false, uniforms: { ...U, t: { value: this.mirrorRt.texture }, a: { value: b.min.clone() }, b: { value: b.max.clone() }, off: { value: off }, on: this.mirrorOn }, vertexShader: 'varying vec2 q;varying vec3 n,p;uniform vec3 a,b;void main(){q=(position.xy-a.xy)/(b.xy-a.xy);n=normalize(mat3(modelMatrix)*normal);p=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: `varying vec2 q;varying vec3 n,p;uniform sampler2D t,uSky;uniform float off,on;void main(){ vec2 u=vec2((1.-q.x)*(off==0.?.62:.36)+(off==0.?.19:off<0.?.62:.02),q.y*.86+.07); vec3 r=reflect(normalize(p-cameraPosition),n); float el=asin(clamp(abs(r.y),0.,1.))/1.5707963; vec3 e=texture2D(uSky,vec2(atan(r.x,-r.z)/6.2831853+.5,.5+.5*sqrt(el))).rgb; gl_FragColor=vec4(mix(e*.8,texture2D(t,u).rgb*.88,on),1.); }` });
+      m.material = new THREE.ShaderMaterial({ side: THREE.DoubleSide, toneMapped: false, uniforms: { ...U, t: { value: this.mirrorRt.texture }, a: { value: b.min.clone() }, b: { value: b.max.clone() }, off: { value: off }, on: this.mirrorOn }, vertexShader: 'varying vec2 q;varying vec3 n,p;uniform vec3 a,b;void main(){q=(position.xy-a.xy)/(b.xy-a.xy);n=normalize(mat3(modelMatrix)*normal);p=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: `varying vec2 q;varying vec3 n,p;uniform sampler2D t,uSky;uniform float off,on;void main(){ vec2 u=vec2((1.-q.x)*(off==0.?.62:.36)+(off==0.?.19:off<0.?.62:.02),q.y*.86+.07); vec3 r=reflect(normalize(p-cameraPosition),n); float el=asin(clamp(abs(r.y),0.,1.))/1.5707963; vec3 e=texture2D(uSky,vec2(atan(r.x,-r.z)/6.2831853+.5,.5+.5*sqrt(el))).rgb; gl_FragColor=vec4(mix(e*.8,texture2D(t,u).rgb*.88,on),0.); }` });
     }
   }
   private readonly mirrorOn = { value: 0 };
   private renderMirror(): void {
     const q = PRESETS[this.settings.quality], on = q.mirrors && this.cams.inside && !this.photo && !!this.mirrorRt; this.mirrorOn.value = on ? 1 : 0; if (!on || this.frame % 3) return;
-    const m = this.mirrorCam, r = this.renderer; m.position.set(0, 1.05, 2.3).applyMatrix4(this.car.root.matrixWorld); m.quaternion.copy(this.car.root.quaternion).multiply(FLIP); m.updateMatrixWorld(); this.car.root.visible = false; const sh = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false; const vis = [this.rain.mesh.visible, this.snow.mesh.visible]; this.rain.mesh.visible = this.snow.mesh.visible = false;
-    r.setRenderTarget(this.mirrorRt); r.clear(); r.render(this.scene, m); r.setRenderTarget(null); r.shadowMap.autoUpdate = sh; this.car.root.visible = true; this.rain.mesh.visible = vis[0]!; this.snow.mesh.visible = vis[1]!; U.uEye.value.copy(this.camera.position);
+    const m = this.mirrorCam, r = this.renderer; m.position.set(0, 1.05, 2.3).applyMatrix4(this.car.root.matrixWorld); m.quaternion.copy(this.car.root.quaternion).multiply(FLIP); m.updateMatrixWorld(); this.car.root.visible = false; this.props.probe(true); const sh = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false; const vis = [this.rain.mesh.visible, this.snow.mesh.visible]; this.rain.mesh.visible = this.snow.mesh.visible = false;
+    r.setRenderTarget(this.mirrorRt); r.clear(); r.render(this.scene, m); r.setRenderTarget(null); r.shadowMap.autoUpdate = sh; this.car.root.visible = true; this.props.probe(false); this.rain.mesh.visible = vis[0]!; this.snow.mesh.visible = vis[1]!; U.uEye.value.copy(this.camera.position);
   }
   render(real: number): void {
-    const r = this.renderer, p = this.post, c = p.comp.uniforms, q = PRESETS[this.settings.quality]; r.info.reset(); this.renderMirror();
-    r.setRenderTarget(p.scene); r.clear(); r.render(this.scene, this.camera); r.setRenderTarget(null);
-    if ((this.climate.wet > 0.02 || this.car.windshield?.uniforms.uWsOn.value) && !this.photo) p.keepHistory(this.camera);
-    const cl = this.climate; c.exposure!.value = this.exposure * 2 ** this.photoEv; c.time!.value = this.time % 97; c.vig!.value = 0.42; c.bloom!.value = 0.026 + 0.05 * U.uNight.value + 0.05 * cl.now.fog; c.sat!.value = cl.planet.id === 'moon' ? 0.9 : 1.24 - 0.25 * cl.now.over; c.contrast!.value = 1.28 - 0.06 * cl.now.fog;
-    this.v1.copy(cl.sunDir).multiplyScalar(5000).add(this.camera.position).project(this.camera); this.v2.set(0, 0, -1).applyQuaternion(this.camera.quaternion); const face = this.v2.dot(cl.sunDir); (c.sunUv!.value as THREE.Vector2).set(this.v1.x * 0.5 + 0.5, this.v1.y * 0.5 + 0.5);
-    c.shaft!.value = q.shafts * clamp((face - 0.25) * 1.8, 0, 1) * (cl.planet.atmosphere > 0 ? 1 : 0) * (1 - cl.now.over) * (1 - U.uIndoor.value) * (0.22 + 0.55 * (1 - clamp(cl.sunDir.y * 2.4, 0, 1))) * (cl.sunDir.y > -0.03 ? 1 : 0); (c.sunC!.value as THREE.Color).copy(this.sky.sunColor); p.finish(null); void real;
+    const r = this.renderer, p = this.post, c = p.comp.uniforms; const cl0 = this.climate; r.info.reset(); this.renderMirror();
+    U.uTail.value.set(this.lights > 0.3 || cl0.now.over > 0.3 ? 1 : 0.35, this.car.braking ? 1 : 0); r.setRenderTarget(p.scene); r.clear(); r.render(this.scene, this.camera); r.setRenderTarget(null);
+    if (!this.photo && (U.uSsr.value > 0.5 || this.climate.wet > 0.02 || this.car.windshield?.uniforms.uWsOn.value)) p.keepHistory(this.camera);
+    const cl = this.climate, night = U.uNight.value, P = cl.planet, low1 = P.id === 'earth' ? (1 - clamp(cl.sunDir.y * 2.2, 0, 1)) * (1 - night * 0.7) : 0; c.exposure!.value = this.exposure * 2 ** this.photoEv; c.time!.value = this.time % 97; c.vig!.value = 0.62; c.bloom!.value = 0.035 + 0.05 * night + 0.05 * cl.now.fog; c.mood!.value = P.id === 'earth' ? 1 : 0.25; c.sat!.value = P.id === 'moon' ? 0.9 : 1.13 - 0.16 * cl.now.over; (c.tint!.value as THREE.Color).setRGB(1 + 0.07 * low1 + 0.035 * U.uDamp.value, 1, 1 - 0.13 * low1 - 0.07 * U.uDamp.value); c.contrast!.value = 1.30 - 0.05 * cl.now.fog;
+    // shafts need air: thicker in woods, at low sun and after rain
+    const low = 1 - clamp(cl.sunDir.y * 1.5, 0, 1), dens = P.atmosphere > 0 ? (0.00035 * P.haze + 0.0021 * U.uDamp.value * (0.45 + 0.9 * low) + 0.0010 * cl.wet + 0.004 * cl.now.fog + 0.0025 * cl.now.dust) * (1 - 0.9 * U.uIndoor.value) : 0;
+    p.finish({ cam: this.camera, shadows: this.suns, sun: this.vol.copy(this.sunCol), sunDir: this.sky.sunColor.r + this.sky.sunColor.g < 0.06 ? cl.moonDir : cl.sunDir, ambient: this.volA.copy(this.sky.ambient).multiplyScalar(0.10), density: dens, base: this.base.y - this.world.origin.y, dt: real, still: this.photo }); 
   }
+  private readonly vol = new THREE.Color(); private readonly volA = new THREE.Color();
+  private readonly win = { t: 0, n: 0 };
+  /** Judge by true average frame time over a second: long frames count in full. */
   private adapt(ms: number): void {
-    if (!this.started || document.hidden) return; this.ms += (Math.min(ms, 60) - this.ms) * 0.05; if (!this.settings.dynamicResolution) { if (this.scale !== 1) { this.scale = 1; this.resize(); } return; }
-    this.slow += ms > 0 ? 1 : 0; if (this.slow < 90) return; let s = this.scale; if (this.ms > 19.5) s = Math.max(0.55, s - 0.1); else if (this.ms < 15.2 && s < 1) s = Math.min(1, s + 0.05); if (s !== this.scale) { this.scale = s; this.resize(); this.slow = this.ms > 19.5 ? 30 : -240; } else this.slow = 60;
+    if (!this.started || document.hidden || ms > 1500) return; const w = this.win; w.t += ms; w.n++; if (w.t < 1000) return; this.ms = w.t / w.n; w.t = w.n = 0;
+    if (!this.settings.dynamicResolution) { if (this.scale !== 1) { this.scale = 1; this.resize(); } return; }
+    const ultra = this.settings.quality === 'ultra', hi = ultra ? 32 : 19, lo = ultra ? 24 : 14.5; let s = this.scale; if (this.ms > hi) s = Math.max(0.6, s - Math.min(0.15, (this.ms / hi - 1) * 0.4 + 0.03)); else if (this.ms < lo && s < 1 && ++this.slow > 4) s = Math.min(1, s + 0.05); else return;
+    this.slow = 0; if (Math.abs(s - this.scale) > 0.01) { this.scale = s; this.resize(); }
   }
+
 
   // ---------------------------------------------------------------- automation hooks (tests and screenshots)
   setup(o: { planet?: PlanetId; season?: Season; weather?: Weather; hour?: number; camera?: number; s?: number; seed?: number; biome?: Settings['biome']; speed?: number; auto?: boolean; quality?: Quality; look?: [number, number]; soc?: number; traffic?: boolean }): void {
@@ -333,6 +360,12 @@ export class Game {
     if (o.auto !== undefined) { if (o.auto) this.auto.engage(0); else this.auto.on = false; } if (o.speed) { const v = this.vehicle; v.velocity.set(0, 0, -o.speed).applyQuaternion(v.orientation); v.wheels.forEach(w => { w.omega = o.speed! / VEHICLE.wheelRadius; }); v.speed = o.speed; } if (o.soc !== undefined) this.vehicle.powertrain.battery.reset(o.soc, 25); if (o.look) { this.input.look.x = o.look[0]; this.input.look.y = o.look[1]; }
   }
   get state() { const v = this.vehicle, m = this.renderer.info; return { started: this.started, s: this.ground.s, d: this.ground.d, v: v.speed * 3.6, soc: v.powertrain.battery.soc, ms: this.ms, scale: this.scale, calls: m.render.calls, tris: m.render.triangles, geos: m.memory.geometries, tex: m.memory.textures, exp: this.exposure, temp: this.climate.tempC, pending: this.world.pending, world: this.world.stats, onRoad: this.ground.onRoad, trip: this.tripD, auto: this.auto.on, heap: (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0 }; }
+}
+/** Join equally sized compressed textures into one array texture so that a single sampler serves every ground material. */
+function stack(t: THREE.CompressedTexture[], srgb: boolean): THREE.CompressedArrayTexture {
+  const m = t[0]!.mipmaps!.map((lv, l) => { const n = lv.data.byteLength, d = new Uint8Array(n * t.length); t.forEach((x, i) => { const s = x.mipmaps![l]!.data; d.set(new Uint8Array(s.buffer, s.byteOffset, s.byteLength), i * n); }); return { data: d, width: lv.width, height: lv.height }; });
+  const o = new THREE.CompressedArrayTexture(m as unknown as THREE.CompressedTextureMipmap[], m[0]!.width, m[0]!.height, t.length, t[0]!.format as THREE.CompressedPixelFormat, THREE.UnsignedByteType);
+  o.wrapS = o.wrapT = THREE.RepeatWrapping; o.minFilter = THREE.LinearMipmapLinearFilter; o.magFilter = THREE.LinearFilter; o.anisotropy = 8; o.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; o.needsUpdate = true; t.forEach(x => x.dispose()); return o;
 }
 const FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
 export { AUX, MOTOR };

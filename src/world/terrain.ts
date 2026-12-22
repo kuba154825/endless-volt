@@ -85,11 +85,11 @@ export class Terrain {
         h = lerp(h, Math.max(h, top), m);
       } else {
         const R = f.size;
-        const cl = (R + 27) * f.side;
+        const cl = (R + 16) * f.side;
         const ang = Math.atan2(l - cl, a);
         const wob = 1 + 0.13 * Math.sin(ang * 3 + f.id) + 0.07 * Math.sin(ang * 5 - f.id * 2);
         const r = Math.hypot(a / (f.len * 1.15), (l - cl) / R) / wob;
-        const wy = f.y - 3.4;
+        const wy = f.y - 4.0;
         if (r < 1.8) {
           const bowl = wy - 9 * (1 - smooth(0.2, 1, r)) + 0.2;
           const rim = wy + 1.1 + (r - 1) * 9;

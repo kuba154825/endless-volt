@@ -9,19 +9,22 @@ export interface PropQuality { lod0: number; lod1: number; grass: number; grassD
 
 /** Visible range per kind (metres) before quality scaling. Trees continue as impostors. */
 const RANGE: Partial<Record<Kind, number>> = {
+  fern: 62, foxglove: 80, umbel: 70, shrub: 95, shrub2: 110, ivybush: 60, tallgrass: 60, log: 160, stump: 130, cliff_a: 700, cliff_b: 600, cliff_c: 700, pylon: 3200, boat: 1800,
   bush: 210, heather: 130, sage: 170, cactus: 320, rock_a: 260, rock_b: 260, boulder: 700, crystal: 600, tendril: 140, icestone: 260,
   rail: 620, post: 420, sign_left: 420, sign_right: 420, sign_info: 700, pole: 800, deck: 1800, pier: 1800, portal: 1800,
   house_a: 2200, house_b: 2200, barn: 2200, turbine: 5000, habitat: 2200, lander: 2000, antenna: 2200, solar: 1200, probe: 900, obelisk: 2600,
 };
-const SOLID: Partial<Record<Kind, number>> = { oak: 0.45, birch: 0.2, maple: 0.34, spruce: 0.28, pine: 0.32, acacia: 0.24, glowcap: 0.4, frond: 0.24, cactus: 0.2, rock_a: 0.7, rock_b: 0.7, boulder: 1.9, crystal: 0.7, pole: 0.17, house_a: 5.2, house_b: 5.6, barn: 7, turbine: 2.2, habitat: 4.6, lander: 3.4, antenna: 1.4, solar: 1.2, probe: 0.9, obelisk: 1 };
-const MAX_RANGE = 5000;
+const SOLID: Partial<Record<Kind, number>> = { oak: 0.45, birch: 0.2, maple: 0.34, spruce: 0.28, pine: 0.32, acacia: 0.24, glowcap: 0.4, frond: 0.24, cactus: 0.2, rock_a: 0.7, rock_b: 0.7, boulder: 1.9, crystal: 0.7, cliff_a: 2.6, cliff_b: 2.1, cliff_c: 2.7, log: 0.8, stump: 0.4, pole: 0.17, house_a: 5.2, house_b: 5.6, barn: 7, turbine: 2.2, habitat: 4.6, lander: 3.4, antenna: 1.4, solar: 1.2, probe: 0.9, obelisk: 1 };
+const LEAFY = new Set<Kind>(['oak', 'birch', 'maple', 'spruce', 'pine', 'acacia', 'frond', 'fern', 'foxglove', 'umbel', 'shrub', 'shrub2', 'ivybush', 'tallgrass', 'bush', 'heather', 'sage']);
+const FLAT = new Set<Kind>(['fern', 'ivybush', 'heather', 'sage', 'tallgrass', 'foxglove', 'umbel', 'tendril', 'post', 'stump']);
+const BIG = new Set<Kind>(['cliff_a', 'cliff_b', 'cliff_c', 'boulder', 'pylon', 'portal', 'house_a', 'house_b', 'barn', 'habitat', 'lander', 'antenna', 'obelisk', 'deck']);
 
 const SEASON_GLSL = /* glsl */ `
 // c: class*8, slot: species slot, t: per-instance tint, l: per-leaf random
 vec3 foliageTint(vec3 base, float c, float slot, float t, float l){
   float s=mod(uSeason,4.); vec4 w=max(vec4(0.),1.-abs(vec4(s,s-1.,s-2.,s-3.))); w.x+=max(0.,s-3.);
   if(uPlanet>.5) return base;
-  vec3 su=base*mix(.86,1.16,t);
+  vec3 su=base*mix(vec3(.80,.86,.86),vec3(1.10,1.08,.92),t);
   vec3 sp=mix(base*vec3(1.32,1.42,1.05),vec3(.55,.33,.37),step(.22,slot)*step(slot,.42)*step(.80,t)*.9);
   vec3 a0=mix(vec3(.30,.115,.022),vec3(.36,.21,.035),t), a1=mix(vec3(.46,.31,.035),vec3(.38,.33,.06),t), a2=mix(vec3(.44,.075,.020),vec3(.48,.20,.025),t);
   vec3 au=slot<.2?a0:slot<.5?a1:a2; au*=.72+.6*l; au=mix(au,su,step(.78,fract(t*7.3+l*.35))*.6);
@@ -37,7 +40,7 @@ float leafDrop(float slot){ // fraction of leaves gone
 float dith(){ return fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))); }
 `;
 const VERT_PARS = /* glsl */ `
-attribute vec4 iA,iB,_col,_fx; varying vec4 vC,vF; varying vec3 vI; varying float vDist; uniform vec4 uLod; uniform float uRoadHalf;
+attribute vec4 iA,iB,_col,_fx; varying vec4 vC,vF; varying vec3 vI,vO,vON; varying float vDist,vYaw; uniform vec4 uLod; uniform float uRoadHalf;
 #ifndef USE_UV
 varying vec2 vPuv; 
 #else
@@ -51,7 +54,7 @@ const VERT_N = /* glsl */ `
 #ifdef K_ROLL
   objectNormal=iRoll(objectNormal,-iB.y);
 #endif
-  objectNormal=iPitch(objectNormal); objectNormal.xz=ry*objectNormal.xz; }`;
+  vON=objectNormal; objectNormal=iPitch(objectNormal); objectNormal.xz=ry*objectNormal.xz; }`;
 const VERT = /* glsl */ `
 { vec3 q=position; float cls=floor(_col.a*8.+.5);
 #ifdef K_WIDE
@@ -61,7 +64,7 @@ const VERT = /* glsl */ `
   if(q.y<-1.6) q.y-=max(0.,iB.y-3.1);
 #endif
   if(cls>6.5){ float a=uTime*(.55+.5*uWind.z); vec2 h=q.xy-vec2(0.,82.); float c=cos(a),s=sin(a); q.xy=vec2(0.,82.)+vec2(h.x*c-h.y*s,h.x*s+h.y*c); }
-  q*=iA.w;
+  vYaw=iB.x; q*=iA.w;
 #ifdef K_ROLL
   q=iRoll(q,-iB.y);
 #endif
@@ -69,34 +72,47 @@ const VERT = /* glsl */ `
   vec3 w=iA.xyz+q; vec3 wp=(modelMatrix*vec4(iA.xyz,1.)).xyz;
   if(cls>1.5&&_fx.g>0.){ float ph=dot(wp.xz+uOrg,vec2(.071,.053)); float g=uWind.z*(.55+.45*sin(uTime*.9+ph)); float sway=_fx.g*_fx.g*iA.w;
     w.xz+=uWind.xy*sway*g*.22; float f=_fx.g*uWind.z*.055*iA.w; w+=vec3(sin(uTime*5.1+position.x*3.+ph*9.),sin(uTime*6.3+position.z*2.7),cos(uTime*4.7+position.y*3.+ph*7.))*f; }
-  transformed=w; vC=vec4(_col.rgb,cls); vF=_fx; vPuv=uv; vI=vec3(iB.y,fract(iB.y*13.7+iA.w*3.1),0.); vDist=distance(wp,uEye); }`;
-const FRAG_PARS = `varying vec4 vC,vF; varying vec3 vI; varying float vDist; varying vec2 vPuv; uniform sampler2D uFoliage; uniform vec4 uLod; ${SEASON_GLSL}`;
+  vO=position*iA.w+iA.w*7.3; transformed=w; vC=vec4(_col.rgb,cls); vF=_fx; vPuv=uv; vI=vec3(iB.y,fract(iB.y*13.7+iA.w*3.1),0.); vDist=distance(wp,uEye); }`;
+const FRAG_PARS = `varying vec4 vC,vF; varying vec3 vI,vO,vON; vec3 pBump; varying float vDist,vYaw; varying vec2 vPuv; uniform sampler2D uFoliage; uniform vec4 uLod; ${SEASON_GLSL}`;
 const FRAG_CUT = /* glsl */ `
+  float cov=1.; pBump=vec3(0.);
   { float d=dith(); if(uLod.x>0.&&smoothstep(uLod.x-uLod.y,uLod.x,vDist)<d) discard; if(smoothstep(uLod.z-uLod.w,uLod.z,vDist)>=d) discard; }
-  float leaf=step(1.5,vC.a)*step(vC.a,3.5); vec4 tx=vC.a>.5&&vC.a<3.5?texture2D(uFoliage,vPuv):vec4(1.);
-  if(leaf>.5){ vec2 px=vPuv*2048.; float mip=max(0.,.5*log2(max(dot(dFdx(px),dFdx(px)),dot(dFdy(px),dFdy(px))))); if(tx.a*(1.+mip*.28)<.45) discard; if(vC.a<2.5&&vF.r<leafDrop(vF.a)) discard; }`;
+  float leaf=step(1.5,vC.a)*step(vC.a,3.5); vec4 tx=vec4(1.); if(leaf>.5) tx=texture2D(uFoliage,vPuv); else if(vC.a>.5&&vC.a<1.5){ // bark repeats inside its atlas tile
+    const vec2 CL=vec2(8.,4.); vec2 b=floor(vPuv*CL),l=fract(vPuv*CL); l.y=abs(fract(l.y*(vF.a>.9?.5:3.5))*2.-1.); vec2 gx=dFdx(vPuv*CL),gy=dFdy(vPuv*CL); gx.y*=7.; gy.y*=7.; float ed=step(.5,length(gx)+length(gy)); tx=ed>.5?texture2D(uFoliage,vPuv):textureGrad(uFoliage,(b+mix(vec2(.012),vec2(.988),l))/CL,gx/CL,gy/CL); }
+  if(leaf>.5){ vec2 px=vPuv*vec2(4096.,2048.); float mip=max(0.,.5*log2(max(dot(dFdx(px),dFdx(px)),dot(dFdy(px),dFdy(px))))); float ca=tx.a*(1.+mip*.16)-.30*smoothstep(.6,3.,mip)*texture2D(uNoise,vPuv*vec2(56.,28.)).g; cov=uA2C>.5?clamp((ca-.44)/max(fwidth(ca),.0002)+.5,0.,1.):step(.44,ca); if(cov<.03) discard; if(vC.a<2.5&&vF.r<leafDrop(vF.a)) discard; }`;
 
-function propOptions(foliage: { value: THREE.Texture | null }, lod: THREE.Vector4, half: { value: number }, defs: string, key: string): PatchOptions {
+/** Leaves only need soft ambient light: skip the costly glossy environment lookup. */
+const SOFT_ENV = `#if defined( RE_IndirectDiffuse ) && defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )\n irradiance+=getIBLIrradiance( geometryNormal );\n#endif`;
+function propOptions(foliage: { value: THREE.Texture | null }, lod: THREE.Vector4, half: { value: number }, defs: string, key: string, solid: boolean): PatchOptions {
   return {
-    key: 'prop' + key, uniforms: { uFoliage: foliage, uLod: { value: lod }, uRoadHalf: half },
+    key: 'prop' + key + (solid ? 'z' : ''), ...(solid ? { softEnv: SOFT_ENV } : {}), uniforms: { uFoliage: foliage, uLod: { value: lod }, uRoadHalf: half },
     vertPars: defs + VERT_PARS, vertNormal: VERT_N, vert: VERT, fragPars: FRAG_PARS,
-    color: `${FRAG_CUT}
-      vec3 al=vC.rgb*tx.rgb; if(leaf>.5) al=foliageTint(vC.rgb,vC.a,vF.a,vI.x,vF.r)*tx.rgb*1.55;
+    color: `${solid ? FRAG_CUT.replace(/if\([^;]*?\) discard;/g, '').replace(/discard;/g, ';') : FRAG_CUT}
+      vec3 al=vC.rgb*tx.rgb; if(leaf>.5&&vF.a>.95) al=tx.rgb*vC.rgb; else if(leaf>.5) al=foliageTint(vC.rgb,vC.a,vF.a,vI.x,vF.r)*tx.rgb*1.55;
       if(uPlanet>.5&&vF.a>.95&&vC.a>.5&&vC.a<1.5) al*=uPal[2]*2.6; 
       if(uPlanet<.5&&vF.a>.95&&vC.a>.5&&vC.a<1.5&&uBiome.w>.01) al*=mix(vec3(1.),vec3(.95,.62,.42),uBiome.w);
-      al*=mix(.55,1.,vF.b); diffuseColor=vec4(al,1.);
+      if(uPlanet<.5&&vF.a>.95&&vC.a>.5&&vC.a<1.5){ // stone: triplanar photo-style rock with moss on the ledges
+        vec3 an=abs(vON); an=pow(an,vec3(4.)); an/=an.x+an.y+an.z; vec3 q=vO/2.6; float nr=1.-smoothstep(60.,170.,vDist);
+        vec4 rc=texture(uGC,vec3(q.zy,3.))*an.x+texture(uGC,vec3(q.xz,3.))*an.y+texture(uGC,vec3(q.xy,3.))*an.z; vec4 r2=texture(uGC,vec3(q.zy*.27+.3,3.))*an.x+texture(uGC,vec3(q.xz*.27+.3,3.))*an.y+texture(uGC,vec3(q.xy*.27+.3,3.))*an.z;
+        vec3 nx=texture(uGN,vec3(q.zy,3.)).rgb,ny=texture(uGN,vec3(q.xz,3.)).rgb,nz=texture(uGN,vec3(q.xy,3.)).rgb;
+        al=vC.rgb*rc.rgb*(.35+1.9*r2.g)*mix(1.,nx.b*an.x+ny.b*an.y+nz.b*an.z,nr)*mix(vec3(1.),vec3(1.12,.93,.80),smoothstep(.35,.7,texture2D(uNoise,vO.xz*.05+vI.y).r)); al=mix(al,al*vec3(1.0,.70,.48),uBiome.w);
+        pBump=(vec3(0.,nx.g-.5,nx.r-.5)*an.x+vec3(ny.r-.5,0.,ny.g-.5)*an.y+vec3(nz.r-.5,nz.g-.5,0.)*an.z)*1.7*nr;
+        float mo=smoothstep(.42,.80,vON.y+.5*(texture2D(uNoise,vO.xz*.16).r-.5)+.35*(r2.a-.5))*clamp(uBiome.x*1.1+uBiome.y*.5+uBiome.z*.3,0.,1.)*(1.-uSnow); if(mo>.01){ vec4 ms=texture(uGC,vec3(vO.xz/1.1,1.)); al=mix(al,ms.rgb*1.25,mo); pBump*=1.-mo*.6; }
+        al*=mix(1.,.62,uDamp*.7+uWet*.3);
+      }
+      al*=mix(.42,1.,vF.b); if(vC.a>.5&&vC.a<1.5&&vF.a<.9){ float lu=tx.g; pBump=vec3(dFdx(lu),dFdy(lu),0.)*1.4*(1.-smoothstep(8.,40.,vDist)); if(uBiome.x>.05) al=mix(al,vec3(.070,.095,.026)*(.5+tx.g*1.6),smoothstep(.25,.75,texture2D(uNoise,vO.xz*.9+vO.y*.35).r)*uBiome.x*.55*smoothstep(3.5,.0,vO.y)); }
+      diffuseColor=vec4(al,cov);
       float up=normalize(vEvNor).y; float sn=uSnow*smoothstep(.25,.75,up+(leaf>.5?.35:0.)+.4*(texture2D(uNoise,vEvPos.xz*.21+vPuv).g-.5)); if(vC.a>3.5&&vC.a<4.5) sn*=.3;
       diffuseColor.rgb*=1.-.28*uWet*(1.-leaf*.5); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.82,.86,.92),sn*(leaf>.5?.72:.95));`,
-    rough: `roughnessFactor=vC.a>4.5&&vC.a<5.5?.42:leaf>.5?.72:.85; metalnessFactor=vC.a>4.5&&vC.a<5.5?.85*(1.-sn):0.; roughnessFactor=mix(roughnessFactor,.35,uWet*.5*(1.-sn));`,
-    normal: 'if(leaf>.5) normal=normalize(vNormal);',
+    rough: `roughnessFactor=vC.a>4.5&&vC.a<5.5?.36:leaf>.5?mix(.70,.42,max(uWet,uDamp*.6)):.85-.35*uDamp; metalnessFactor=vC.a>4.5&&vC.a<5.5?.85*(1.-sn):0.; roughnessFactor=mix(roughnessFactor,.35,uWet*.5*(1.-sn));`,
+    normal: 'if(leaf>.5) normal=normalize(vNormal); else if(vC.a>.5&&vC.a<1.5){ if(vF.a>.9){ vec3 w=inverseTransformDirection(normal,viewMatrix); float c=cos(vYaw),s=sin(vYaw); vec3 b=pBump; b.xz=mat2(c,-s,s,c)*b.xz; normal=normalize((viewMatrix*vec4(normalize(w+b),0.)).xyz); } else normal=normalize(normal-vec3(pBump.xy,0.)); } evTrans=leaf*vF.b*(1.-uSnow*.6)*(vC.a>2.5?.42:.95);',
     emissive: `if(vC.a>3.5&&vC.a<4.5){ float on=uPlanet>3.5?.25+.75*uNight:vF.a>.85?uNight*step(.3,vI.y):smoothstep(.0,.3,uNight+.15); totalEmissiveRadiance+=vC.rgb*on*(uPlanet>3.5?.85:2.2); }
       if(vC.a>5.5&&vC.a<6.5) totalEmissiveRadiance+=vC.rgb*.02;`,
-    final: `if(leaf>.5){ float back=pow(max(dot(normalize(vEvPos-cameraPosition),uSunDir),0.),3.); outgoingLight+=diffuseColor.rgb*uSunCol*(.06+.42*back)*vF.b*cloudShadow(vEvPos)*step(0.,uSunDir.y)*(1.-uSnow*.5); }`,
   };
 }
 
 interface Pool { mesh: THREE.Mesh; geo: THREE.InstancedBufferGeometry; a: THREE.InstancedBufferAttribute; b: THREE.InstancedBufferAttribute; n: number; cap: number }
-interface Source { wx: number; wy: number; wz: number; r: number; data: Float32Array; kinds: Map<number, number[]> }
+interface Source { wx: number; wy: number; wz: number; r: number; data: Float32Array; kinds: Map<number, number[]>; off: number }
 
 const IMP_W = 128, IMP_H = 256, YAWS = 8;
 
@@ -105,6 +121,13 @@ export class Props {
   readonly group = new THREE.Group();
   private geos = new Map<string, THREE.BufferGeometry>();
   private pools = new Map<string, Pool>();
+  private readonly casters: Map<string, Pool>[] = [new Map(), new Map(), new Map()];
+  /** cameras of the three shadow cascades, set by the game */
+  shadowCams: THREE.Camera[] = [];
+  private probing = false;
+  /** nearby instances per kind, roughly sorted front to back: x y z scale rot tint pitch radius */
+  private readonly near = new Map<Kind, { d: Float32Array; n: number }>();
+  private readonly frustum = new THREE.Frustum(); private readonly mat4 = new THREE.Matrix4();
   private sources = new Map<object | number, Source>();
   private readonly foliage = { value: null as THREE.Texture | null };
   private impostorMat!: THREE.MeshStandardMaterial;
@@ -145,16 +168,19 @@ export class Props {
 
   private ranges(kind: Kind, lod: number): THREE.Vector4 {
     const { lod0, lod1, far } = this.q;
-    if (KIND_ID[kind] < TREE_COUNT) return lod === 0 ? new THREE.Vector4(0, 1, lod0, lod0 * 0.16) : new THREE.Vector4(lod0, lod0 * 0.16, lod1, lod1 * 0.12);
+    if (KIND_ID[kind] < TREE_COUNT) {
+      const three = this.geos.has(`${kind}_lod2`), mid = three ? lod0 * 2.1 : lod1;
+      return lod === 0 ? new THREE.Vector4(0, 1, lod0, lod0 * 0.16) : lod === 1 ? new THREE.Vector4(lod0, lod0 * 0.16, mid, mid * 0.12) : new THREE.Vector4(mid, mid * 0.12, lod1, lod1 * 0.12);
+    }
     const R = (RANGE[kind] ?? 300) * Math.min(1.4, far), has1 = this.geos.has(`${kind}_lod1`);
     if (!has1) return new THREE.Vector4(0, 1, R, R * 0.12);
-    return lod === 0 ? new THREE.Vector4(0, 1, lod0, 6) : new THREE.Vector4(lod0, 6, R, R * 0.18);
+    const n = Math.min(lod0, R * 0.42); return lod === 0 ? new THREE.Vector4(0, 1, n, n * 0.14) : new THREE.Vector4(n, n * 0.14, R, R * 0.2);
   }
-  private pool(kind: Kind, lod: number): Pool | null {
-    const key = `${kind}_lod${lod}`;
-    let p = this.pools.get(key);
+  private pool(kind: Kind, lod: number, cascade = -1): Pool | null {
+    const store = cascade < 0 ? this.pools : this.casters[cascade]!, name = `${kind}_lod${lod}`;
+    let p = store.get(name);
     if (p) return p;
-    const base = this.geos.get(key);
+    const base = this.geos.get(name);
     if (!base) return null;
     const cap = 64;
     const geo = new THREE.InstancedBufferGeometry();
@@ -164,11 +190,12 @@ export class Props {
     a.setUsage(THREE.DynamicDrawUsage); b.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('iA', a); geo.setAttribute('iB', b); geo.instanceCount = 0;
     const defs = (kind === 'deck' || kind === 'portal' ? '#define K_WIDE\n' : '') + (kind === 'pier' ? '#define K_TALL\n' : '') + (kind === 'deck' ? '#define K_ROLL\n' : '');
-    const lodv = this.ranges(kind, lod), opt = propOptions(this.foliage, lodv, this.world.halfWidth, defs, defs.replace(/\W|define/g, ''));
-    const mat = patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), opt);
+    const lodv = cascade < 0 ? this.ranges(kind, lod) : new THREE.Vector4(0, 1, 1e6, 1), opt = propOptions(this.foliage, lodv, this.world.halfWidth, defs, defs.replace(/\W|define/g, ''), LEAFY.has(kind) && cascade < 0);
+    const leafy = LEAFY.has(kind) && cascade < 0;
+    const mat = patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, alphaToCoverage: !leafy, depthFunc: leafy ? THREE.EqualDepth : THREE.LessEqualDepth, depthWrite: !leafy }), opt);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false; mesh.receiveShadow = true;
-    mesh.castShadow = !['heather', 'tendril', 'post', 'turbine'].includes(kind);
+    mesh.castShadow = cascade >= 0 && !['heather', 'tendril', 'post', 'turbine', 'tallgrass', 'umbel', 'foxglove', 'boat'].includes(kind) ;
     mesh.customDepthMaterial = patch(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide }), {
       key: 'propd' + defs.replace(/\W|define/g, ''), uniforms: opt.uniforms!, noFog: true, vertPars: '#include <beginnormal_vertex>\n'.slice(0, 0) + defs + VERT_PARS,
       vert: `vec3 objectNormal=vec3(0.,1.,0.);${VERT_N}${VERT}`, fragPars: FRAG_PARS, color: '',
@@ -181,10 +208,20 @@ export class Props {
       s.fragmentShader = s.fragmentShader.replace('varying vec3 vEvPos;varying vec3 vEvNor;', '').replace('#include <alphamap_fragment>', `
         { if(vDist>uLod.z||vDist<uLod.x-uLod.y*.5) discard; float leaf=step(1.5,vC.a)*step(vC.a,3.5); if(leaf>.5){ if(texture2D(uFoliage,vPuv).a<.4) discard; if(vC.a<2.5&&vF.r<leafDrop(vF.a)) discard; } }`);
     };
+    if (leafy) { // depth first: every pixel of foliage is then lit exactly once
+      const zm = patch(new THREE.MeshDepthMaterial({ side: THREE.DoubleSide, colorWrite: false, alphaToCoverage: true }), { key: 'propz' + defs.replace(/\W|define/g, ''), uniforms: opt.uniforms!, noFog: true, vertPars: defs + VERT_PARS, vert: `vec3 objectNormal=vec3(0.,1.,0.);${VERT_N}${VERT}`, fragPars: FRAG_PARS }), f = zm.onBeforeCompile;
+      zm.onBeforeCompile = (q, rr) => { f.call(zm, q, rr); q.vertexShader = q.vertexShader.replace(/vEvPos=\(modelMatrix[^;]*;\s*vEvNor=[^;]*;/, '').replace('varying vec3 vEvPos;varying vec3 vEvNor;', ''); q.fragmentShader = q.fragmentShader.replace('varying vec3 vEvPos;varying vec3 vEvNor;', '').replace('#include <alphamap_fragment>', FRAG_CUT).replace(/\}\s*$/, 'gl_FragColor=vec4(cov);}'); };
+      const z = new THREE.Mesh(geo, zm); z.frustumCulled = false; z.renderOrder = -5; mesh.add(z); mesh.renderOrder = 2;
+    }
     mesh.userData.lodv = lodv; mesh.userData.kind = kind; mesh.userData.lod = lod;
     p = { mesh, geo, a, b, n: 0, cap };
+    const pool = p;
+    if (cascade >= 0) { // drawn into its own shadow map only (and into the light probe, see `probing`)
+      mesh.onBeforeRender = () => { geo.instanceCount = this.probing && cascade === 1 ? pool.n : 0; };
+      mesh.onBeforeShadow = (_r, _o, _c, cam) => { geo.instanceCount = cam === this.shadowCams[cascade] ? pool.n : 0; };
+    }
     this.group.add(mesh);
-    this.pools.set(key, p);
+    store.set(name, p);
     return p;
   }
   setQuality(q: PropQuality): void {
@@ -192,7 +229,7 @@ export class Props {
     for (const p of this.pools.values()) (p.mesh.userData.lodv as THREE.Vector4).copy(this.ranges(p.mesh.userData.kind as Kind, p.mesh.userData.lod as number));
     this.dirty = true;
   }
-  private push(p: Pool, x: number, y: number, z: number, d: Float32Array, i: number): void {
+  private push(p: Pool, d: Float32Array, i: number): void {
     if (p.n >= p.cap) {
       p.cap *= 2;
       for (const k of ['a', 'b'] as const) {
@@ -202,16 +239,18 @@ export class Props {
       p.geo.dispose(); // force the VAO to pick up the larger buffers
     }
     const o = p.n * 4, a = p.a.array, b = p.b.array;
-    a[o] = x; a[o + 1] = y; a[o + 2] = z; a[o + 3] = d[i + 3]!;
-    b[o] = d[i + 4]!; b[o + 1] = d[i + 5]!; b[o + 2] = d[i + 6]!; b[o + 3] = 0;
+    a[o] = d[i]!; a[o + 1] = d[i + 1]!; a[o + 2] = d[i + 2]!; a[o + 3] = d[i + 3]!; b[o] = d[i + 4]!; b[o + 1] = d[i + 5]!; b[o + 2] = d[i + 6]!;
     p.n++;
+  }
+  private flush(pools: Map<string, Pool>): void {
+    for (const p of pools.values()) { p.geo.instanceCount = p.n; p.mesh.visible = p.n > 0; if (p.n) for (const t of [p.a, p.b]) { t.clearUpdateRanges(); t.addUpdateRange(0, p.n * 4); t.needsUpdate = true; } }
   }
 
   // ---- world events
-  private addSource(key: object | number, wx: number, wy: number, wz: number, r: number, data: Float32Array): Source {
+  private addSource(key: object | number, wx: number, wy: number, wz: number, r: number, data: Float32Array, off = 0): Source {
     const kinds = new Map<number, number[]>();
     for (let i = 0; i < data.length; i += INST) { const k = data[i + 7]!; let l = kinds.get(k); if (!l) kinds.set(k, (l = [])); l.push(i); }
-    const s = { wx, wy, wz, r, data, kinds };
+    const s = { wx, wy, wz, r, data, kinds, off };
     this.sources.set(key, s); this.dirty = true;
     return s;
   }
@@ -252,6 +291,8 @@ export class Props {
     if (m) { this.group.remove(m); m.geometry.dispose(); }
     c.user = null; this.waiting = this.waiting.filter(w => w !== c);
   }
+  underReady(c: Scatter): void { if (c.data!.length) this.addSource(c, c.x, 0, c.z, 46, c.data!, 32); }
+  underGone(c: Scatter): void { this.sources.delete(c); this.dirty = true; }
   grassReady(c: Scatter): void {
     const d = c.data!;
     if (!d.length || !this.grassGeo.length) return;
@@ -275,34 +316,50 @@ export class Props {
     this.grassU.value.set(this.q.grass, this.q.grass * 0.4, 0, 0);
     if (!this.ready) return;
     if (this.waiting.length) { for (const c of this.waiting) { const s = this.sources.get(c); if (s) this.makeImpostors(c, s, [...s.kinds].reduce((a, [k, l]) => a + (k < TREE_COUNT ? l.length : 0), 0)); } this.waiting = []; }
-    if (!this.dirty && Math.hypot(x - this.last.x, y - this.last.y, z - this.last.z) < 4) return;
-    this.dirty = false; this.last.set(x, y, z);
-    const o = this.world.origin, { lod0, lod1 } = this.q;
-    for (const p of this.pools.values()) p.n = 0;
-    for (const s of this.sources.values()) {
-      const cx = s.r ? s.wx : s.wx + 128, cz = s.r ? s.wz : s.wz + 128, cd = Math.hypot(cx - x, cz - z) - (s.r || 182);
-      if (cd > MAX_RANGE) continue;
-      const bx = s.wx - o.x, by = s.wy - o.y, bz = s.wz - o.z;
-      for (const [k, list] of s.kinds) {
-        const kind = KINDS[k]!, tree = k < TREE_COUNT;
-        const reach = (tree ? lod1 : (RANGE[kind] ?? 300) * Math.min(1.4, this.q.far)) + 6;
-        if (cd > reach) continue;
-        const p0 = this.pool(kind, 0), p1 = this.pool(kind, 1);
-        if (!p0) continue;
-        for (const i of list) {
-          const wx = s.wx + s.data[i]!, wz = s.wz + s.data[i + 2]!, d = Math.hypot(wx - x, s.wy + s.data[i + 1]! - y, wz - z);
-          if (d > reach) continue;
-          const lx = bx + s.data[i]!, ly = by + s.data[i + 1]!, lz = bz + s.data[i + 2]!;
-          if (!p1) { this.push(p0, lx, ly, lz, s.data, i); continue; }
-          if (d < lod0 + 5) this.push(p0, lx, ly, lz, s.data, i);
-          if (d > lod0 * 0.84 - 11) this.push(p1, lx, ly, lz, s.data, i);
-        }
+    if (this.dirty || Math.hypot(x - this.last.x, y - this.last.y, z - this.last.z) > 5) { this.dirty = false; this.last.set(x, y, z); this.gather(x, y, z); }
+    this.cull(x, y, z);
+  }
+  private readonly ring: number[] = []; private readonly cnt = new Uint32Array(26);
+  /** Collect everything within reach, bucketed by distance so that near instances are drawn first. */
+  private gather(x: number, y: number, z: number): void {
+    const o = this.world.origin, { lod1 } = this.q;
+    for (const l of this.near.values()) l.n = 0;
+    for (let k = 0; k < KINDS.length; k++) {
+      const kind = KINDS[k]!, tree = k < TREE_COUNT; if (!this.geos.has(`${kind}_lod0`)) continue;
+      const reach = (tree ? lod1 : (RANGE[kind] ?? 300) * Math.min(1.4, this.q.far)) + 8, ring = this.ring; ring.length = 0; const cnt = this.cnt.fill(0);
+      for (const s of this.sources.values()) {
+        const list = s.kinds.get(k); if (!list) continue; const cx = s.r ? s.wx + s.off : s.wx + 128, cz = s.r ? s.wz + s.off : s.wz + 128; if (Math.hypot(cx - x, cz - z) - (s.r || 182) > reach) continue;
+        for (const i of list) { const dx = s.wx + s.data[i]! - x, dy = s.wy + s.data[i + 1]! - y, dz = s.wz + s.data[i + 2]! - z, d = Math.sqrt(dx * dx + dy * dy + dz * dz); if (d > reach) continue; const b = Math.min(24, Math.floor(Math.sqrt(d / reach) * 25)); cnt[b + 1]!++; ring.push(b, s.wx + s.data[i]! - o.x, s.wy + s.data[i + 1]! - o.y, s.wz + s.data[i + 2]! - o.z, s.data[i + 3]!, s.data[i + 4]!, s.data[i + 5]!, s.data[i + 6]!); }
+      }
+      const n = ring.length / 8; if (!n) continue; let l = this.near.get(kind); if (!l || l.d.length < n * 8) { l = { d: new Float32Array(Math.max(256, n * 1.5) * 8 | 0), n: 0 }; this.near.set(kind, l); }
+      for (let b = 1; b < 26; b++) cnt[b]! += cnt[b - 1]!; const bb = this.geos.get(`${kind}_lod0`)!.boundingBox!, R = Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z, bb.max.y - Math.min(0, bb.min.y));
+      for (let i = 0; i < ring.length; i += 8) { const b = ring[i]!, q = cnt[b]!++ * 8; for (let c = 0; c < 7; c++) l.d[q + c] = ring[i + 1 + c]!; l.d[q + 7] = R * ring[i + 4]!; }
+      l.n = n;
+    }
+  }
+  /** Pick the level of detail and drop everything outside the view. */
+  private cull(x: number, y: number, z: number): void {
+    const o = this.world.origin, ex = x - o.x, ey = y - o.y, ez = z - o.z, P = this.frustum.planes; for (const p of this.pools.values()) p.n = 0;
+    for (const [kind, l] of this.near) {
+      if (!l.n) continue; const p0 = this.pool(kind, 0), p1 = this.pool(kind, 1), p2 = this.pool(kind, 2); if (!p0) continue; const n1 = (p0.mesh.userData.lodv as THREE.Vector4).z, m1 = p1 ? (p1.mesh.userData.lodv as THREE.Vector4).z : 0, far = p2 ? (p2.mesh.userData.lodv as THREE.Vector4).z : p1 ? m1 : n1, d = l.d;
+      for (let i = 0, e = l.n * 8; i < e; i += 8) {
+        const px = d[i]!, py = d[i + 1]!, pz = d[i + 2]!, R = d[i + 7]!, dx = px - ex, dy = py - ey, dz = pz - ez, D = Math.sqrt(dx * dx + dy * dy + dz * dz); if (D > far) continue;
+        if (D > R) { let out = false; for (let k = 0; k < 4; k++) { const q = P[k]!, n = q.normal; if (n.x * px + n.y * (py + R * 0.4) + n.z * pz + q.constant < -R) { out = true; break; } } if (out) continue; }
+        if (D < n1) this.push(p0, d, i); if (p1 && D > n1 * 0.84 && D < m1) this.push(p1, d, i); if (p2 && D > m1 * 0.88) this.push(p2, d, i);
       }
     }
-    for (const p of this.pools.values()) {
-      p.geo.instanceCount = p.n; p.mesh.visible = p.n > 0;
-      if (p.n) for (const t of [p.a, p.b]) { t.clearUpdateRanges(); t.addUpdateRange(0, p.n * 4); t.needsUpdate = true; }
+    this.flush(this.pools);
+  }
+  setView(c: THREE.Camera): void { this.frustum.setFromProjectionMatrix(this.mat4.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse), c.coordinateSystem, c.reversedDepth); }
+  /** Fill the casters of one cascade: light geometry, only what can throw a shadow into its box. */
+  cast(i: number, cx: number, cy: number, cz: number, R: number, lx: THREE.Vector3, ly: THREE.Vector3): void {
+    const store = this.casters[i]!; for (const p of store.values()) p.n = 0;
+    for (const [kind, l] of this.near) {
+      const tree = KIND_ID[kind] < TREE_COUNT; if (i > 0 && FLAT.has(kind)) continue; if (i > 1 && !tree && !BIG.has(kind)) continue;
+      const want = i === 2 ? 2 : 1, lod = this.geos.has(`${kind}_lod${want}`) ? want : this.geos.has(`${kind}_lod1`) ? 1 : 0, p = this.pool(kind, lod, i); if (!p) continue; const d = l.d;
+      for (let k = 0, e = l.n * 8; k < e; k += 8) { const r = d[k + 7]!, dx = d[k]! - cx, dy = d[k + 1]! + r * 0.45 - cy, dz = d[k + 2]! - cz; if (Math.abs(dx * lx.x + dy * lx.y + dz * lx.z) < R + r * 0.7 && Math.abs(dx * ly.x + dy * ly.y + dz * ly.z) < R + r * 0.7) this.push(p, d, k); }
     }
+    this.flush(store);
   }
 
   // ---- impostors: 8 yaw frames per species, once in leaf and once bare
@@ -338,8 +395,8 @@ export class Props {
     const slots = KINDS.slice(0, TREE_COUNT).map(k => { const f = this.geos.get(`${k}_lod0`)?.getAttribute('_fx'); return f ? f.getW(f.count - 1) : 0; });
     const cols = KINDS.slice(0, TREE_COUNT).map(k => { const g = this.geos.get(`${k}_lod0`), c = new THREE.Vector3(0.1, 0.1, 0.05); if (g) { const a = g.getAttribute('_col')!; let n = 0; c.set(0, 0, 0); for (let i = 0; i < a.count; i++) { const cl = Math.round(a.getW(i) * 8); if (cl === 2 || cl === 3) { c.x += a.getX(i); c.y += a.getY(i); c.z += a.getZ(i); n++; } } c.multiplyScalar(1 / Math.max(1, n)); } return c; });
     for (let k = 0; k < TREE_COUNT; k++) this.dims[k] ??= new THREE.Vector4(1, 1, 0, 0);
-    this.impostorMat = patch(new THREE.MeshStandardMaterial({ roughness: 0.8 }), {
-      key: 'impostor',
+    this.impostorMat = patch(new THREE.MeshStandardMaterial({ roughness: 0.8, alphaToCoverage: true }), {
+      key: 'impostor', softEnv: SOFT_ENV,
       uniforms: { uI0: { value: targets[0]!.texture }, uI1: { value: targets[1]!.texture }, uI2: { value: targets[2]!.texture }, uDim: { value: this.dims }, uSlot: { value: slots }, uCol: { value: cols }, uRange: this.impRange },
       vertPars: `attribute vec4 iA,iB; uniform vec4 uDim[${TREE_COUNT}]; uniform vec4 uRange; varying vec2 vQ; varying vec3 vI; varying float vDist; varying vec2 vRot;`,
       vertNormal: 'objectNormal=vec3(0.,1.,0.);',
@@ -354,13 +411,12 @@ export class Props {
         vec4 a=texture2D(uI0,vQ), b=texture2D(uI1,vQ); vec2 px=vQ*vec2(${W}.,${H}.); float mip=max(0.,.5*log2(max(dot(dFdx(px),dFdx(px)),dot(dFdy(px),dFdy(px))))); float cut=.42-.05*min(mip,4.);
         float leafy=step(.2,b.a/max(a.a,.01))*step(b.a/max(a.a,.01),.85); bool dec=vI.y<2.5||(vI.y>4.5&&vI.y<5.5);
         if(dec){ float dr=leafDrop(slot); vec4 c=texture2D(uI2,vQ); if(dr>.01&&b.b/max(b.a,.3)*.5<dr*.62){ a=c; leafy=0.; b=vec4(.5,.5,0.,0.); cut*=.6; } }
-        if(a.a<cut) discard; vec3 al=a.rgb*a.rgb/max(a.a,.3);
+        float cv=uA2C>.5?clamp((a.a-cut)/max(fwidth(a.a),.001)+.5,0.,1.):step(cut,a.a); if(cv<.03) discard; vec3 al=a.rgb*a.rgb/max(a.a,.3);
         vec3 gl=vec3(0.); if(leafy>.5) al*=foliageTint(uCol[k],dec?2.:3.,slot,vI.x,fract(b.b*3.))*1.55; else if(uPlanet>.5) al*=1.;
         vec2 n=(b.rg/max(b.a>0.?1.:1.,1.))*2.-1.; iN=normalize(vec3(n.x*vRot.y+n.y*vRot.x,.55,-n.x*vRot.x+n.y*vRot.y)); iL=leafy;
-        diffuseColor=vec4(al,1.); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.80,.84,.90),uSnow*(leafy>.5?.62:.35)*smoothstep(.2,.8,iN.y+.2)); }`,
-      normal: 'normal=normalize((viewMatrix*vec4(iN,0.)).xyz);',
+        diffuseColor=vec4(al*.92,cv); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.80,.84,.90),uSnow*(leafy>.5?.62:.35)*smoothstep(.2,.8,iN.y+.2)); }`,
+      normal: 'normal=normalize((viewMatrix*vec4(iN,0.)).xyz); evTrans=iL*.6;',
       emissive: 'if(vI.y>5.5){ float g=max(diffuseColor.g,diffuseColor.b)-diffuseColor.r; totalEmissiveRadiance+=diffuseColor.rgb*smoothstep(.12,.4,g)*(.25+.75*uNight)*1.4; }',
-      final: 'if(iL>.5){ float back=pow(max(dot(normalize(vEvPos-cameraPosition),uSunDir),0.),3.); outgoingLight+=diffuseColor.rgb*uSunCol*(.05+.32*back)*cloudShadow(vEvPos)*step(0.,uSunDir.y); }',
     });
   }
 
@@ -368,7 +424,7 @@ export class Props {
     const g = this.geos.get('grass_lod0'); if (!g) return;
     this.grassGeo = [this.geos.get('grass_lod1') ?? g, g];
     this.grassMat = patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.8 }), {
-      key: 'grass', uniforms: { uGr: this.grassU },
+      key: 'grass', softEnv: SOFT_ENV, uniforms: { uGr: this.grassU },
       vertPars: 'attribute vec4 iA,_col,_fx; uniform vec4 uGr; varying vec4 vG; varying vec3 vT;',
       vertNormal: 'objectNormal=normalize(objectNormal*vec3(1.,1.6,1.));',
       vert: `{ float sc=fract(iA.w)*1.3+.12, ro=floor(iA.w)/255.*6.2832; vec3 wp=(modelMatrix*vec4(iA.xyz,1.)).xyz; float d=distance(wp,uEye); float k=1.-smoothstep(uGr.x-uGr.y,uGr.x,d+8.*fract(iA.w*7.7));
@@ -381,8 +437,7 @@ export class Props {
           float fl=step(.965,fract(vG.z*17.3+vT.x*.7))*step(.86,vG.x)*max(0.,1.-abs(mod(uSeason,4.)-.45)*1.1); c=mix(c,mix(vec3(.85,.72,.10),vec3(.75,.75,.85),step(.5,fract(vG.z*91.))),fl); }
         c=mix(c,vec3(.80,.84,.90),uSnow*smoothstep(.0,.8,vG.x)*.85); diffuseColor.rgb=c*(1.-.2*uWet); }`,
       emissive: 'if(uPlanet>3.5) totalEmissiveRadiance+=vec3(.06,.55,.5)*vG.x*vG.x*uNight*.35*step(.6,vG.z);',
-      final: 'float back=pow(max(dot(normalize(vEvPos-cameraPosition),uSunDir),0.),4.); outgoingLight+=diffuseColor.rgb*uSunCol*vG.x*(.05+.5*back)*cloudShadow(vEvPos)*step(0.,uSunDir.y);',
-      normal: 'normal=normalize(vNormal);',
+      normal: 'normal=normalize(vNormal); evTrans=vG.x*.8;',
     });
   }
   /** Solid objects near a point: x, z, radius. */
@@ -395,6 +450,11 @@ export class Props {
         for (const i of list) { const wx = s.wx + s.data[i]!, wz = s.wz + s.data[i + 2]!; if (Math.hypot(wx - x, wz - z) < reach + r * s.data[i + 3]!) out.push(wx, wz, r * s.data[i + 3]!); }
       }
     }
+  }
+  /** Light version of the scene for the reflection probe and mirrors: second-cascade casters plus impostors. */
+  probe(on: boolean): void {
+    this.probing = on; for (const p of this.pools.values()) p.mesh.visible = !on && p.n > 0; this.impRange.value.x = on ? 48 : this.q.lod1; this.impRange.value.y = on ? 6 : this.q.lod1 * 0.12;
+    for (const m of this.group.children) if (m instanceof THREE.Mesh && m.material === this.grassMat) m.visible = !on;
   }
   get counts(): Record<string, number> { const o: Record<string, number> = {}; for (const [k, p] of this.pools) if (p.n) o[k] = p.n; return o; }
 }
