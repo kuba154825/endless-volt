@@ -92,8 +92,11 @@ function propOptions(foliage: { value: THREE.Texture | null }, lod: THREE.Vector
       if(uPlanet<.5&&vF.a>.95&&vC.a>.5&&vC.a<1.5&&uBiome.w>.01) al*=mix(vec3(1.),vec3(.95,.62,.42),uBiome.w);
       if(uPlanet<.5&&vF.a>.95&&vC.a>.5&&vC.a<1.5){ // stone: triplanar photo-style rock with moss on the ledges
         vec3 an=abs(vON); an=pow(an,vec3(4.)); an/=an.x+an.y+an.z; vec3 q=vO/2.6; float nr=1.-smoothstep(60.,170.,vDist);
-        vec4 rc=texture(uGC,vec3(q.zy,3.))*an.x+texture(uGC,vec3(q.xz,3.))*an.y+texture(uGC,vec3(q.xy,3.))*an.z; vec4 r2=texture(uGC,vec3(q.zy*.27+.3,3.))*an.x+texture(uGC,vec3(q.xz*.27+.3,3.))*an.y+texture(uGC,vec3(q.xy*.27+.3,3.))*an.z;
-        vec3 nx=texture(uGN,vec3(q.zy,3.)).rgb,ny=texture(uGN,vec3(q.xz,3.)).rgb,nz=texture(uGN,vec3(q.xy,3.)).rgb;
+        // sample only the projections that contribute; gradients are taken outside the branches
+        vec3 gx=dFdx(q),gy=dFdy(q); an=max(an-.12,0.); an/=an.x+an.y+an.z; vec4 rc=vec4(0.),r2=vec4(0.); vec3 nx=vec3(.5),ny=vec3(.5),nz=vec3(.5);
+        if(an.x>0.){ rc+=textureGrad(uGC,vec3(q.zy,3.),gx.zy,gy.zy)*an.x; r2+=textureGrad(uGC,vec3(q.zy*.27+.3,3.),gx.zy*.27,gy.zy*.27)*an.x; if(nr>0.) nx=textureGrad(uGN,vec3(q.zy,3.),gx.zy,gy.zy).rgb; }
+        if(an.y>0.){ rc+=textureGrad(uGC,vec3(q.xz,3.),gx.xz,gy.xz)*an.y; r2+=textureGrad(uGC,vec3(q.xz*.27+.3,3.),gx.xz*.27,gy.xz*.27)*an.y; if(nr>0.) ny=textureGrad(uGN,vec3(q.xz,3.),gx.xz,gy.xz).rgb; }
+        if(an.z>0.){ rc+=textureGrad(uGC,vec3(q.xy,3.),gx.xy,gy.xy)*an.z; r2+=textureGrad(uGC,vec3(q.xy*.27+.3,3.),gx.xy*.27,gy.xy*.27)*an.z; if(nr>0.) nz=textureGrad(uGN,vec3(q.xy,3.),gx.xy,gy.xy).rgb; }
         al=vC.rgb*rc.rgb*(.35+1.9*r2.g)*mix(1.,nx.b*an.x+ny.b*an.y+nz.b*an.z,nr)*mix(vec3(1.),vec3(1.12,.93,.80),smoothstep(.35,.7,texture2D(uNoise,vO.xz*.05+vI.y).r)); al=mix(al,al*vec3(1.0,.70,.48),uBiome.w);
         pBump=(vec3(0.,nx.g-.5,nx.r-.5)*an.x+vec3(ny.r-.5,0.,ny.g-.5)*an.y+vec3(nz.r-.5,nz.g-.5,0.)*an.z)*1.7*nr;
         float mo=smoothstep(.42,.80,vON.y+.5*(texture2D(uNoise,vO.xz*.16).r-.5)+.35*(r2.a-.5))*clamp(uBiome.x*1.1+uBiome.y*.5+uBiome.z*.3,0.,1.)*(1.-uSnow); if(mo>.01){ vec4 ms=texture(uGC,vec3(vO.xz/1.1,1.)); al=mix(al,ms.rgb*1.25,mo); pBump*=1.-mo*.6; }
@@ -120,10 +123,12 @@ export class Props {
   readonly group = new THREE.Group();
   private geos = new Map<string, THREE.BufferGeometry>();
   private pools = new Map<string, Pool>();
-  private readonly casters: Map<string, Pool>[] = [new Map(), new Map(), new Map()];
+  private readonly casters: Map<string, Pool>[] = [new Map(), new Map(), new Map(), new Map()]; // three cascades, then the rear view
   /** cameras of the three shadow cascades, set by the game */
   shadowCams: THREE.Camera[] = [];
-  private probing = false;
+  /** store drawn instead of the view pools: 1 = light probe, 3 = mirrors, -1 = none */
+  private probing = -1;
+  private readonly rearF = new THREE.Frustum();
   /** nearby instances per kind, roughly sorted front to back: x y z scale rot tint pitch radius */
   private readonly near = new Map<Kind, { d: Float32Array; n: number }>();
   private readonly frustum = new THREE.Frustum(); private readonly mat4 = new THREE.Matrix4();
@@ -216,7 +221,7 @@ export class Props {
     p = { mesh, geo, a, b, n: 0, cap };
     const pool = p;
     if (cascade >= 0) { // drawn into its own shadow map only (and into the light probe, see `probing`)
-      mesh.onBeforeRender = () => { geo.instanceCount = this.probing && cascade === 1 ? pool.n : 0; };
+      mesh.onBeforeRender = () => { geo.instanceCount = this.probing === cascade ? pool.n : 0; };
       mesh.onBeforeShadow = (_r, _o, _c, cam) => { geo.instanceCount = cam === this.shadowCams[cascade] ? pool.n : 0; };
     }
     this.group.add(mesh);
@@ -451,8 +456,17 @@ export class Props {
     }
   }
   /** Light version of the scene for the reflection probe and mirrors: second-cascade casters plus impostors. */
-  probe(on: boolean): void {
-    this.probing = on; for (const p of this.pools.values()) p.mesh.visible = !on && p.n > 0; this.impRange.value.x = on ? 48 : this.q.lod1; this.impRange.value.y = on ? 6 : this.q.lod1 * 0.12;
+  /** Only what a mirror camera can see, at low detail; impostors take over early. */
+  rear(c: THREE.PerspectiveCamera): void {
+    const store = this.casters[3]!, P = this.rearF.setFromProjectionMatrix(this.mat4.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse), c.coordinateSystem, c.reversedDepth).planes, e = c.position; for (const p of store.values()) p.n = 0;
+    for (const [kind, l] of this.near) {
+      if (FLAT.has(kind) && kind !== 'fern') continue; const tree = KIND_ID[kind] < TREE_COUNT, lod = tree && this.geos.has(`${kind}_lod2`) ? 2 : this.geos.has(`${kind}_lod1`) ? 1 : 0, p = this.pool(kind, lod, 3); if (!p) continue; const d = l.d, far = tree ? 78 : BIG.has(kind) ? 260 : 60;
+      for (let i = 0, n = l.n * 8; i < n; i += 8) { const x = d[i]!, y = d[i + 1]!, z = d[i + 2]!, r = d[i + 7]!; if (Math.hypot(x - e.x, y - e.y, z - e.z) > far) continue; let out = false; for (let k = 0; k < 4; k++) { const q = P[k]!, m = q.normal; if (m.x * x + m.y * (y + r * 0.4) + m.z * z + q.constant < -r) { out = true; break; } } if (!out) this.push(p, d, i); }
+    }
+    this.flush(store);
+  }
+  probe(on: boolean, rear = false): void {
+    this.probing = on ? (rear ? 3 : 1) : -1; for (const p of this.pools.values()) p.mesh.visible = !on && p.n > 0; this.impRange.value.x = on ? (rear ? 74 : 48) : this.q.lod1; this.impRange.value.y = on ? 6 : this.q.lod1 * 0.12;
     for (const m of this.group.children) if (m instanceof THREE.Mesh && m.material === this.grassMat) m.visible = !on;
   }
   get counts(): Record<string, number> { const o: Record<string, number> = {}; for (const [k, p] of this.pools) if (p.n) o[k] = p.n; return o; }

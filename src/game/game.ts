@@ -338,7 +338,7 @@ export class Game {
   private readonly mirrorOn = { value: 0 };
   private renderMirror(): void {
     const q = PRESETS[this.settings.quality], on = q.mirrors && this.cams.inside && !this.photo && !!this.mirrorRt; this.mirrorOn.value = on ? 1 : 0; if (!on || this.frame % 3) return;
-    const m = this.mirrorCam, r = this.renderer; m.position.set(0, 1.05, 2.3).applyMatrix4(this.car.root.matrixWorld); m.quaternion.copy(this.car.root.quaternion).multiply(FLIP); m.updateMatrixWorld(); this.car.root.visible = false; this.props.probe(true); const sh = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false; const vis = [this.rain.mesh.visible, this.snow.mesh.visible]; this.rain.mesh.visible = this.snow.mesh.visible = false;
+    const m = this.mirrorCam, r = this.renderer; m.position.set(0, 1.05, 2.3).applyMatrix4(this.car.root.matrixWorld); m.quaternion.copy(this.car.root.quaternion).multiply(FLIP); m.updateMatrixWorld(); this.car.root.visible = false; this.props.rear(m); this.props.probe(true, true); const sh = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false; const vis = [this.rain.mesh.visible, this.snow.mesh.visible]; this.rain.mesh.visible = this.snow.mesh.visible = false;
     r.setRenderTarget(this.mirrorRt); r.clear(); r.render(this.scene, m); r.setRenderTarget(null); r.shadowMap.autoUpdate = sh; this.car.root.visible = true; this.props.probe(false); this.rain.mesh.visible = vis[0]!; this.snow.mesh.visible = vis[1]!; U.uEye.value.copy(this.camera.position);
   }
   render(real: number): void {
