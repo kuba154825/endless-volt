@@ -1,6 +1,6 @@
 import type { Controls } from '../physics/vehicle';
+import type { Drivetrain } from '../physics/drivetrain';
 import type { Vehicle } from '../physics/vehicle';
-import { VEHICLE } from '../config/vehicle';
 import { newRoadPoint, type Road } from '../world/road';
 
 /** Lane following with preview: smooth pure-pursuit steering, curve-aware speed, natural use of regen. */
@@ -12,7 +12,7 @@ export class Autodrive {
   target = 0;
   engage(steer: number): void { this.on = true; this.steer = steer; this.pedal = 0; }
   /** grip: usable friction, gap: distance to a slower car ahead and its speed. */
-  drive(v: Vehicle, road: Road, s: number, d: number, laneOffset: number, grip: number, g: number, gap: number, gapSpeed: number, c: Controls, dt: number): void {
+  drive(v: Vehicle<Drivetrain>, road: Road, s: number, d: number, laneOffset: number, grip: number, g: number, gap: number, gapSpeed: number, c: Controls, dt: number): void {
     const speed = Math.max(0, v.speed);
     // comfortable lateral acceleration, limited by the surface
     const lat = Math.min(3.1, 0.42 * grip * g), dec = Math.min(1.5, 0.3 * grip * g);
@@ -28,8 +28,8 @@ export class Autodrive {
     const dx = tx - v.position.x, dz = tz - v.position.z, L2 = dx * dx + dz * dz;
     const side = dx * -fz + dz * fx; // + = to the right
     const kappa = (2 * side) / Math.max(1, L2);
-    const wheel = Math.atan(kappa * VEHICLE.wheelbase * (1 + 0.0022 * speed * speed)) + (laneOffset - d) * 0.0012;
-    const latMax = 0.92 * grip * g, lock = Math.min(0.6, Math.atan((VEHICLE.wheelbase * latMax) / Math.max(1, speed * speed)) + 0.055);
+    const wheel = Math.atan(kappa * v.chassis.wheelbase * (1 + 0.0022 * speed * speed)) + (laneOffset - d) * 0.0012;
+    const latMax = 0.92 * grip * g, lock = Math.min(0.6, Math.atan((v.chassis.wheelbase * latMax) / Math.max(1, speed * speed)) + 0.055);
     const st = Math.max(-1, Math.min(1, wheel / lock));
     this.steer += (st - this.steer) * Math.min(1, dt * 7);
     c.steer = this.steer;

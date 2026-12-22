@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 
-/** Rim of the steering wheel in its own plane, matching the modelled flat-bottomed ring. */
+/** Rim of the steering wheel in its own plane, matching the modelled ring (full circle or flat-bottomed). */
 const R = 0.178;
+let round = false;
 function rim(a: number, o: THREE.Vector2): THREE.Vector2 {
-  const x = Math.cos(a) * R, y = Math.sin(a) * R; return o.set(x, y < -0.14 ? -0.14 - (-y - 0.14) * 0.25 : y);
+  const x = Math.cos(a) * R, y = Math.sin(a) * R; return o.set(x, !round && y < -0.14 ? -0.14 - (-y - 0.14) * 0.25 : y);
 }
 const clamp = THREE.MathUtils.clamp, ease = (t: number) => t * t * (3 - 2 * t);
 /** hand: grip = angle on the wheel, seen = angle in the driver's view (counter-clockwise, 0 = 3 o'clock) */
@@ -19,7 +20,8 @@ export class Driver {
   private prev = 0; private calm = 0;
   private readonly p = new THREE.Vector2(); private readonly q = new THREE.Vector2(); private readonly v = new THREE.Vector3(); private readonly e = new THREE.Vector3(); private readonly d = new THREE.Vector3(); private readonly n = new THREE.Vector3(); private readonly x = new THREE.Vector3(); private readonly y = new THREE.Vector3(); private readonly z = new THREE.Vector3(); private readonly qa = new THREE.Quaternion(); private readonly qb = new THREE.Quaternion();
   /** wheel hub at rest: position and orientation in car space */
-  constructor(root: THREE.Object3D, private readonly hub: THREE.Vector3, private readonly tilt: THREE.Quaternion, material: (name: string) => THREE.Material) {
+  constructor(root: THREE.Object3D, private readonly hub: THREE.Vector3, private readonly tilt: THREE.Quaternion, material: (name: string) => THREE.Material, roundWheel = false) {
+    round = roundWheel;
     root.updateMatrixWorld(true); const get = (n: string): THREE.Object3D => { const o = root.getObjectByName(n)!; o.traverse(c => { if (c instanceof THREE.Mesh) { c.material = material((c.material as THREE.Material).name); c.castShadow = c.receiveShadow = true; c.frustumCulled = false; } }); return o; };
     const fore = get('arm_fore'), upper = get('arm_upper');
     for (const side of [1, -1] as const) {

@@ -12,7 +12,7 @@ bool isSky(float d){ return rev>.5?d<1e-6:d>.99999; }
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))); }`;
 
 export interface PostFlags { ao: number; shafts: number; blur: number; ssrFull: boolean }
-export interface FrameInfo { cam: THREE.PerspectiveCamera; shadows: THREE.DirectionalLight[]; sun: THREE.Color; sunDir: THREE.Vector3; ambient: THREE.Color; density: number; base: number; dt: number; still: boolean }
+export interface FrameInfo { cam: THREE.PerspectiveCamera; shadows: THREE.DirectionalLight[]; sun: THREE.Color; sunDir: THREE.Vector3; ambient: THREE.Color; density: number; base: number; dt: number; still: boolean; cabin: boolean }
 
 /** HDR pipeline: AO, volumetric shafts, merge, motion blur, bloom, metered exposure, filmic grade. */
 export class Post {
@@ -34,7 +34,7 @@ export class Post {
       vec3 N=normalize(cross(dot(a,a)<dot(b,b)?a:b,dot(c,c)<dot(e,e)?c:e)); if(dot(N,uCamP-P)<0.) N=-N;
       float ph=ign(gl_FragCoord.xy)*6.2831853,o=0.; for(int i=0;i<14;i++){ float f=(float(i)+.5)/14.; float R=i%2==0?.55:2.4; float r=R*f*uProj/max(z,.25); r=clamp(r,2.*px.y,.22); float an=ph+float(i)*2.3999632; vec2 uv=vUv+vec2(cos(an)*px.x/px.y,sin(an))*r; float dd=textureLod(tD,uv,0.).r; if(isSky(dd)) continue; vec3 v=wpos(uv,dd)-P; float l=length(v); o+=max(0.,dot(v/max(l,.001),N)-.10)*smoothstep(R*1.5,R*.3,l); }
       gl_FragColor=vec4(pow(clamp(1.-o/14.*2.7,0.,1.),1.35),z,0.,1.); }`, { ...this.common, px: v2(), uProj: { value: 1 } });
-  private readonly aoBlur = shader(`varying vec2 vUv;uniform sampler2D t;uniform vec2 dir;void main(){vec2 c=texture2D(t,vUv).rg;float s=c.r,w=1.;for(int i=-3;i<=3;i++){if(i==0)continue;vec2 q=textureLod(t,vUv+dir*float(i),0.).rg;float k=exp(-abs(q.g-c.g)/(.03*c.g+.06))*exp(-float(i*i)*.10);s+=q.r*k;w+=k;}gl_FragColor=vec4(s/w,c.g,0.,1.);}`, { t: { value: null }, dir: v2() });
+  private readonly aoBlur = shader(`varying vec2 vUv;uniform sampler2D t;uniform vec2 dir;void main(){vec2 c=texture2D(t,vUv).rg;float s=c.r,w=1.;for(int i=-4;i<=4;i++){if(i==0)continue;vec2 q=textureLod(t,vUv+dir*float(i),0.).rg;float k=exp(-abs(q.g-c.g)/(.03*c.g+.06))*exp(-float(i*i)*.055);s+=q.r*k;w+=k;}gl_FragColor=vec4(s/w,c.g,0.,1.);}`, { t: { value: null }, dir: v2() });
 
   private readonly volMat = shader(`precision highp sampler2DShadow; varying vec2 vUv;${GLSL_COMMON}${RECON} uniform vec3 uCamP,uL,uLd,uAmbV; uniform float uDens,uBase; uniform mat4 mA,mB; uniform sampler2DShadow sA,sB;
     float sh(vec3 p){ float res=1.; vec3 q=(mA*vec4(p,1.)).xyz; vec2 e=abs(q.xy-.5); if(max(e.x,e.y)<.48) res=textureLod(sA,vec3(q.xy,q.z+(rev>.5?.0004:-.0004)),0.); else { q=(mB*vec4(p,1.)).xyz; e=abs(q.xy-.5); if(max(e.x,e.y)<.49&&q.z<1.) res=textureLod(sB,vec3(q.xy,q.z+(rev>.5?.0006:-.0006)),0.); } return res; }
@@ -44,7 +44,7 @@ export class Post {
       gl_FragColor=vec4(acc,L*(isSky(d)?1.:1.)); }`, { ...U, ...this.common, uL: { value: new THREE.Color() }, uLd: { value: new THREE.Vector3() }, uAmbV: { value: new THREE.Color() }, uDens: { value: 0 }, uBase: { value: 0 }, mA: { value: new THREE.Matrix4() }, mB: { value: new THREE.Matrix4() }, sA: { value: null }, sB: { value: null } });
   private readonly volBlur = shader(`varying vec2 vUv;uniform sampler2D t;uniform vec2 dir;void main(){vec4 c=texture2D(t,vUv);vec3 s=c.rgb;float w=1.;for(int i=-4;i<=4;i++){if(i==0)continue;vec4 q=textureLod(t,vUv+dir*float(i),0.);float k=exp(-abs(q.a-c.a)/(.10*c.a+1.))*exp(-float(i*i)*.07);s+=q.rgb*k;w+=k;}gl_FragColor=vec4(s/w,c.a);}`, { t: { value: null }, dir: v2() });
 
-  private readonly mergeMat = shader(`varying vec2 vUv;uniform sampler2D tS,tA,tV;uniform float ao,vol;void main(){vec4 c=texture2D(tS,vUv);if(ao>0.){float a=texture2D(tA,vUv).r;float l=dot(c.rgb,vec3(.3,.55,.15));c.rgb*=mix(1.,a,ao);}if(vol>0.)c.rgb+=texture2D(tV,vUv).rgb;gl_FragColor=c;}`, { tS: { value: null }, tA: { value: null }, tV: { value: null }, ao: { value: 1 }, vol: { value: 1 } });
+  private readonly mergeMat = shader(`varying vec2 vUv;uniform sampler2D tS,tA,tV;uniform float ao,vol,cabin;void main(){vec4 c=texture2D(tS,vUv);if(ao>0.&&!(cabin>.5&&c.a<.12)){float a=texture2D(tA,vUv).r;float l=dot(c.rgb,vec3(.3,.55,.15));c.rgb*=mix(1.,a,ao);}if(vol>0.)c.rgb+=texture2D(tV,vUv).rgb;gl_FragColor=c;}`, { tS: { value: null }, tA: { value: null }, tV: { value: null }, ao: { value: 1 }, vol: { value: 1 }, cabin: { value: 0 } });
   private readonly mbMat = shader(`varying vec2 vUv;${RECON} uniform sampler2D tS;uniform mat4 uPrev;uniform float amt;
     void main(){vec4 c=texture2D(tS,vUv);if(c.a<.12){gl_FragColor=c;return;}float d=texture2D(tD,vUv).r;vec3 P=wpos(vUv,isSky(d)?(rev>.5?2e-6:.99998):d);vec4 q=uPrev*vec4(P,1.);vec2 v=(vUv-(q.xy/q.w*.5+.5))*amt;float l=length(v);v*=min(1.,.045/max(l,1e-5));if(l<.0007){gl_FragColor=c;return;}
       float j=ign(gl_FragCoord.xy)-.5;vec3 s=c.rgb;float w=1.;for(int i=0;i<10;i++){float f=(float(i)+.5+j)/10.-.5;vec2 u=vUv+v*f;vec4 e=textureLod(tS,u,0.);float k=step(.12,e.a)*step(0.,u.x)*step(u.x,1.)*step(0.,u.y)*step(u.y,1.);s+=min(e.rgb,vec3(30.))*k;w+=k;}gl_FragColor=vec4(s/w,c.a);}`, { ...this.common, tS: { value: null }, uPrev: { value: this.prevVP }, amt: { value: 0.5 } });
@@ -118,7 +118,7 @@ export class Post {
       const u = this.volMat.uniforms; u.mA!.value = a.shadow.matrix; u.mB!.value = c2.shadow.matrix; u.sA!.value = a.shadow.map!.depthTexture; u.sB!.value = c2.shadow.map!.depthTexture; (u.uL!.value as THREE.Color).copy(f.sun).multiplyScalar(F.shafts); u.uLd!.value.copy(f.sunDir); u.uAmbV!.value.copy(f.ambient); u.uDens!.value = f.density; u.uBase!.value = f.base; pass(r, this.volMat, this.volA);
       const b = this.volBlur.uniforms; b.t!.value = this.volA.texture; b.dir!.value.set(1 / hw, 0); pass(r, this.volBlur, this.volB); b.t!.value = this.volB.texture; b.dir!.value.set(0, 1 / hh); pass(r, this.volBlur, this.volA);
     }
-    const m = this.mergeMat.uniforms; m.tS!.value = this.scene.texture; m.tA!.value = this.aoA.texture; m.tV!.value = this.volA.texture; m.ao!.value = F.ao; m.vol!.value = vol ? 1 : 0; pass(r, this.mergeMat, this.merged);
+    const m = this.mergeMat.uniforms; m.tS!.value = this.scene.texture; m.tA!.value = this.aoA.texture; m.tV!.value = this.volA.texture; m.ao!.value = F.ao; m.cabin!.value = f.cabin ? 1 : 0; m.vol!.value = vol ? 1 : 0; pass(r, this.mergeMat, this.merged);
     let img = this.merged; if (F.blur > 0 && this.havePrev && !f.still && f.dt > 0) { const u = this.mbMat.uniforms; u.tS!.value = this.merged.texture; u.amt!.value = Math.min(1.4, (F.blur * 0.55 * (1 / 60)) / Math.max(f.dt, 1 / 240)); pass(r, this.mbMat, this.blurred); img = this.blurred; }
     this.prevVP.copy(this.vp); this.havePrev = true;
     // bloom

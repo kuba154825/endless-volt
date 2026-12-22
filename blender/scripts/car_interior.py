@@ -2,6 +2,7 @@
 from car_parts import *
 
 DX = -.37
+FINE = False  # smooth every cushion fully
 
 
 def imats():
@@ -53,7 +54,7 @@ def subd_box(name, size, loc, m, rot=(0, 0, 0), tweak=None, lv=3, cuts=2, sharp=
         if tweak: p = Vector(tweak(p))
         v.co = Vector((p.x * size[0] / 2, p.y * size[1] / 2, p.z * size[2] / 2))
     me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free(); o = link(bpy.data.objects.new(name, me)); me.materials.append(m)
-    s = o.modifiers.new("s", "SUBSURF"); s.levels = s.render_levels = 1 if name in ('b_bol', 'rcush', 'rback', 'b_sh', 'head', 'shell_b', 'rb1', 'rb2', 'rside', 'visor', 'b_shell', 'head_p', 'mirror_body') else min(lv, 2); apply_mods(o); o.data.shade_smooth()
+    s = o.modifiers.new("s", "SUBSURF"); s.levels = s.render_levels = 1 if not FINE and name in ('b_bol', 'rcush', 'rback', 'b_sh', 'head', 'shell_b', 'rb1', 'rb2', 'rside', 'visor', 'b_shell', 'head_p', 'mirror_body') else min(lv, 2); apply_mods(o); o.data.shade_smooth()
     o.data.transform(Matrix.LocRotScale(Vector(loc), Euler(rot), None))
     return o
 

@@ -1,11 +1,17 @@
 import * as THREE from 'three';
 import { REGEN_MODES } from '../config/vehicle';
+import { Dials } from './dials';
 
 export interface Telemetry {
   speed: number; kmh: boolean; power: number; regen: number; soc: number; rangeKm: number; ambientC: number; packC: number; motorC: number;
   gear: string; tripKm: number; tripKwh: number; tripTime: number; regenMode: string; autodrive: boolean; limp: boolean; empty: boolean;
   graph: Float32Array; graphHead: number; planet: string; clock: string; weather: string; wiper: string; lights: boolean; heading: number; gravity: number;
   volts: number; amps: number; torque: number; cruise: number; track: string;
+  /** charge or fuel, 0..1 */
+  level: number;
+  petrol: { gear: string; rpm: number; litres: number; oilC: number; waterC: number; boost: number; sport: boolean; perKm: number } | null;
+  /** road ahead in the car's frame: right, forward pairs, metres */
+  road: Float32Array;
 }
 const FG = '#eef3f4', DIM = '#7f8d92', ACC = '#6fd6c8', REG = '#8fe08a', WARN = '#ffb35c', BG = '#04070a';
 const FONT = '"Segoe UI Variable Display","Segoe UI",Inter,system-ui,sans-serif';
@@ -13,6 +19,7 @@ const FONT = '"Segoe UI Variable Display","Segoe UI",Inter,system-ui,sans-serif'
 /** Live canvas textures for the driver display and the centre screen. */
 export class Screens {
   readonly driver: THREE.CanvasTexture; readonly center: THREE.CanvasTexture;
+  readonly dials = new Dials();
   private readonly d: CanvasRenderingContext2D; private readonly c: CanvasRenderingContext2D;
   private tick = 0;
   constructor() {
@@ -22,6 +29,7 @@ export class Screens {
     this.driver = tex(this.d); this.center = tex(this.c);
   }
   update(t: Telemetry): void {
+    if (t.petrol) { this.dials.update(t); if (this.tick++ % 3 === 0) { this.drawPetrol(t, t.petrol); this.center.needsUpdate = true; } return; }
     // alternate the uploads: one canvas per call
     if (this.tick++ % 2 === 0) { this.drawDriver(t); this.driver.needsUpdate = true; } else { this.drawCenter(t); this.center.needsUpdate = true; }
   }
@@ -54,6 +62,18 @@ export class Screens {
     const rng = t.kmh ? t.rangeKm : t.rangeKm * 0.621371; this.text(g, `${Math.round(rng)} ${t.kmh ? 'km' : 'mi'}`, W - 36, 224, 40, FG, 'right', 400); this.text(g, 'range', W - 36, 254, 21, '#56646a', 'right');
     this.text(g, `${t.tripKm > 0.1 ? ((t.tripKwh / t.tripKm) * 100).toFixed(1) : '–'} kWh/100`, W - 36, 304, 26, DIM, 'right');
     if (t.empty || t.limp) { g.fillStyle = 'rgba(40,22,4,.92)'; g.beginPath(); g.roundRect(cx - 190, 14, 380, 46, 23); g.fill(); this.text(g, t.empty ? 'Battery empty · press R' : 'Reduced power', cx, 46, 26, WARN, 'center', 500); }
+  }
+  /** Centre screen of the petrol car: the road ahead on warm paper tones, and what the engine is doing. */
+  private drawPetrol(t: Telemetry, p: NonNullable<Telemetry['petrol']>): void {
+    const g = this.c, W = 1024, H = 602, A = '#ffae5e', C = '#f3e7d0', M = '#9c8a70'; g.fillStyle = '#14100c'; g.fillRect(0, 0, W, H);
+    g.save(); g.beginPath(); g.rect(0, 0, 590, H); g.clip(); const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#1c1a15'); bg.addColorStop(1, '#2a2419'); g.fillStyle = bg; g.fillRect(0, 0, 590, H); g.strokeStyle = 'rgba(243,231,208,.05)'; g.lineWidth = 2; for (let i = 1; i < 7; i++) { g.beginPath(); g.arc(295, 500, i * 95, 0, 7); g.stroke(); }
+    const R = t.road, k = 0.74; for (const [w, c] of [[30, '#080706'], [20, '#54483a'], [5, A]] as const) { g.strokeStyle = c; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.beginPath(); for (let i = 0; i < R.length; i += 2) { const x = 295 + R[i]! * k, y = 500 - R[i + 1]! * k; if (i) g.lineTo(x, y); else g.moveTo(x, y); } g.stroke(); }
+    g.fillStyle = C; g.beginPath(); g.moveTo(295, 474); g.lineTo(313, 520); g.lineTo(295, 508); g.lineTo(277, 520); g.closePath(); g.fill(); g.restore();
+    this.text(g, t.track || t.planet, 28, 50, 30, C, 'left', 600); this.text(g, `${t.weather}, ${Math.round(t.ambientC)}°C`, 28, 82, 22, M); this.text(g, t.clock, W - 30, 56, 44, C, 'right', 300);
+    const row = (y: number, label: string, v: string, u: string) => { this.text(g, label, 624, y - 40, 21, M); this.text(g, v, 624, y + 6, 46, C, 'left', 400); const w = g.measureText(v).width; this.text(g, u, 634 + w, y + 6, 23, M); }; const rng = t.kmh ? t.rangeKm : t.rangeKm * 0.621371;
+    row(158, 'Range', String(Math.round(rng)), t.kmh ? 'km' : 'mi'); row(262, 'Average', p.perKm > 0 ? (t.kmh ? p.perKm : 235.215 / p.perKm).toFixed(1) : '–', t.kmh ? 'L/100 km' : 'mpg'); row(366, 'Trip', (t.kmh ? t.tripKm : t.tripKm * 0.621371).toFixed(1), t.kmh ? 'km' : 'mi');
+    this.text(g, 'Boost', 624, 440, 21, M); g.fillStyle = '#332a20'; g.fillRect(624, 456, 370, 18); g.fillStyle = A; g.fillRect(624, 456, 370 * Math.min(1, p.boost / 1.2), 18); this.text(g, `${p.boost.toFixed(1)} bar`, W - 30, 440, 23, C, 'right');
+    const b = (x: number, s: string, on: boolean) => { g.fillStyle = on ? A : '#2b241b'; g.fillRect(x, 508, 178, 58); this.text(g, s, x + 89, 547, 26, on ? '#1a120a' : M, 'center', 600); }; b(624, 'Tour', !p.sport); b(816, 'Sport', p.sport);
   }
   private drawCenter(t: Telemetry): void {
     const g = this.c, W = 1024, H = 602;

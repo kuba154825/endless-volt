@@ -15,3 +15,11 @@
 - **Low-gravity worlds** use grippier tyres and scaled springs to stay controllable.
 - **Kerbs are visual.** The wheels do not feel them; that keeps driving calm.
 - **Autodrive never overtakes** traffic; it follows at a safe gap.
+- **Second car is an own design.** The Halden R6 follows the mood of a classic rear-engined coupé, but its surfaces, lamps, dials, badge and name are original.
+- **Cabin materials are shaded, not painted.** Nine tiling textures are projected in each part's own space; a vertex colour says where hands, bodies and shoes have been, and the shader ages those places. Edges wear by curvature.
+- **Gauge needles are real geometry**, so they move every frame and cast shadows while the faces are printed once.
+- **Cabin textures load after the first frame**, so they never delay the start.
+- **No screen-space occlusion inside the cabin.** Its own shading is baked; the second layer only added dots and darkness.
+- **Changing car reloads the page.** Physics, model and cameras all differ; the position on the road is kept.
+- **The petrol engine runs on every planet.** It is assumed to carry its own oxygen; simulating it otherwise would only strand the player.
+- **The near shadow map serves 34 m of depth** and uses simple trees up-sun. That took the heaviest scene from 47 to about 34 ms.

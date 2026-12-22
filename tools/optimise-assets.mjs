@@ -25,6 +25,14 @@ if (!only.length || only.includes('ground')) await Promise.all(['forest', 'moss'
     mkdirSync('public/assets/ground', { recursive: true }); (await import('node:fs')).writeFileSync(`public/assets/ground/${n}_${k}.ktx2`, data); console.log('ground', n, k, (data.length / 1024) | 0, 'KB');
   }
 }));
+if (!only.length || only.includes('cabin')) await Promise.all(['leather', 'worn', 'perf', 'plastic', 'brushed', 'suede', 'carpet', 'gloss', 'cloth'].map(async n => {
+  const fs = await import('node:fs'); fs.mkdirSync('public/assets/cabin', { recursive: true });
+  for (const k of ['c', 'n']) {
+    const png = new Uint8Array(await sharp(`blender/textures/cabin/${n}_${k}.png`).ensureAlpha().png().toBuffer()), colour = k === 'c';
+    const data = await encodeToKTX2(png, { isUASTC: false, qualityLevel: colour ? 160 : 220, compressionLevel: 2, generateMipmap: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: false, isKTX2File: true, imageDecoder: decode });
+    fs.writeFileSync(`public/assets/cabin/${n}_${k}.ktx2`, data); console.log('cabin', n, k, (data.length / 1024) | 0, 'KB');
+  }
+}));
 for (const f of readdirSync('.tmp/raw').filter(f => f.endsWith('.glb') && (!only.length || only.some(o => f.startsWith(o))))) {
   const doc = await io.read(`.tmp/raw/${f}`);
   if (/_lod[12]/.test(f)) for (const t of doc.getRoot().listTextures()) t.dispose();
@@ -33,7 +41,7 @@ for (const f of readdirSync('.tmp/raw').filter(f => f.endsWith('.glb') && (!only
   for (const t of doc.getRoot().listTextures()) {
     const slots = listTextureSlots(t).join(), colour = /baseColor|emissive/.test(slots), normal = /normal/i.test(slots);
     const img = sharp(Buffer.from(t.getImage())).ensureAlpha(), meta = await img.metadata();
-    const max = /ao_atlas/.test(t.getName() + t.getURI()) ? 2048 : 1024, w = Math.min(max, meta.width), h = Math.min(max, meta.height);
+    const max = /ao_atlas|r6_ao/.test(t.getName() + t.getURI()) ? 2048 : 1024, w = Math.min(max, meta.width), h = Math.min(max, meta.height);
     const buf = await img.resize(w, h).png().toBuffer();
     const data = await encodeToKTX2(new Uint8Array(buf), {
       isUASTC: normal, enableRDO: normal, rdoQualityLevel: 1.5, qualityLevel: 190, compressionLevel: 2, needSupercompression: normal, generateMipmap: true, isNormalMap: normal,
@@ -43,7 +51,7 @@ for (const f of readdirSync('.tmp/raw').filter(f => f.endsWith('.glb') && (!only
     t.setImage(data).setMimeType('image/ktx2'); ktx = true;
   }
   if (ktx) doc.createExtension(KHRTextureBasisu).setRequired(true);
-  await doc.transform(reorder({ encoder: MeshoptEncoder }), quantize({ pattern: /^(car_lod0|driver)/.test(f) ? /^(NORMAL|TANGENT|TEXCOORD|COLOR)/ : /.*/, quantizePosition: 16, quantizeNormal: 10, quantizeTexcoord: 14 }));
+  await doc.transform(reorder({ encoder: MeshoptEncoder }), quantize({ pattern: /^(car_lod0|r6_lod0|driver)/.test(f) ? /^(NORMAL|TANGENT|TEXCOORD|COLOR)/ : /.*/, quantizePosition: 16, quantizeNormal: 10, quantizeTexcoord: 14 }));
   const { EXTMeshoptCompression } = await import('@gltf-transform/extensions');
   doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
   await io.write(`public/assets/${f}`, doc);

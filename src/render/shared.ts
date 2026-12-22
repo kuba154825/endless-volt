@@ -107,10 +107,10 @@ vEvNor=normalize(mat3(modelMatrix)*objectNormal);
 const LIGHTS = (() => {
   const src = THREE.ShaderChunk.lights_fragment_begin, a = src.indexOf('#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'), end = '#pragma unroll_loop_end', b = src.indexOf(end, a) + end.length;
   let d = src.slice(a, b);
-  d = d.replace('#pragma unroll_loop_start', 'float evRem=1.,evW=0.; vec2 evE;\n#pragma unroll_loop_start');
+  d = d.replace('#pragma unroll_loop_start', 'float evRem=1.,evW=0.; vec3 evE;\n#pragma unroll_loop_start');
   d = d.replace('getDirectionalLightInfo( directionalLight, directLight );', `getDirectionalLightInfo( directionalLight, directLight );
     #if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
-      evE=abs(vDirectionalShadowCoord[ i ].xy/vDirectionalShadowCoord[ i ].w-.5)*2.; evW=evRem*(1.-smoothstep(.86,.97,max(evE.x,evE.y)));
+      evE=abs(vDirectionalShadowCoord[ i ].xyz/vDirectionalShadowCoord[ i ].w-.5)*vec3(2.,2.,UNROLLED_LOOP_INDEX==0?22.:2.); evW=evRem*(1.-smoothstep(.86,.97,max(evE.x,max(evE.y,evE.z))));
       #if ( UNROLLED_LOOP_INDEX == NUM_DIR_LIGHTS - 1 )
         evW=evRem;
       #endif

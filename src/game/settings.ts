@@ -1,15 +1,16 @@
 import { BIOMES, PLANET_IDS, type Biome, type PlanetId } from '../config/planets';
+import { CAR_IDS, type CarId } from '../config/cars';
 import { REGEN_MODES, type RegenMode } from '../config/vehicle';
 
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 export interface Settings {
   seed: number; planet: PlanetId; biome: Biome; roadWidth: number; curviness: number; hilliness: number; density: number; traffic: boolean;
   quality: Quality; dynamicResolution: boolean; kmh: boolean; volume: number; music: number; muted: boolean; camera: number; regen: RegenMode;
-  paint: string; cruise: number; dayCycle: boolean; seasonCycle: boolean; autoWeather: boolean; climate: boolean; mouseSteer: boolean; fov: number; energyPanel: boolean;
+  car: CarId; sport: boolean; paint: string; paintR6: string; cruise: number; dayCycle: boolean; seasonCycle: boolean; autoWeather: boolean; climate: boolean; mouseSteer: boolean; fov: number; energyPanel: boolean;
 }
 export const DEFAULTS: Settings = {
   seed: 0, planet: 'earth', biome: 'auto', roadWidth: 7.4, curviness: 1, hilliness: 1, density: 1, traffic: false, quality: 'high', dynamicResolution: true, kmh: true,
-  volume: 0.8, music: 0.35, muted: false, camera: 1, regen: 'low', paint: '#1d5b78', cruise: 90, dayCycle: true, seasonCycle: false, autoWeather: false, climate: true, mouseSteer: false, fov: 62, energyPanel: false,
+  volume: 0.8, music: 0.35, muted: false, camera: 1, regen: 'low', car: 'r6', sport: false, paint: '#1d5b78', paintR6: '#4d5a61', cruise: 90, dayCycle: true, seasonCycle: false, autoWeather: false, climate: true, mouseSteer: false, fov: 62, energyPanel: false,
 };
 const KEY = 'endless-volt';
 export function loadSettings(): Settings {
@@ -20,6 +21,7 @@ export function loadSettings(): Settings {
   } catch { /* corrupted storage falls back to defaults */ }
   if (!PLANET_IDS.includes(s.planet)) s.planet = 'earth';
   if (!BIOMES.includes(s.biome)) s.biome = 'auto';
+  if (!CAR_IDS.includes(s.car)) s.car = 'r6';
   if (!REGEN_MODES.includes(s.regen)) s.regen = 'low';
   if (!(s.quality in PRESETS)) s.quality = 'high';
   const q = new URLSearchParams(location.search), num = (k: string, a: number, b: number) => { const v = q.get(k); if (v === null) return undefined; const n = Number(v); return Number.isFinite(n) ? Math.min(b, Math.max(a, n)) : undefined; };
@@ -27,6 +29,7 @@ export function loadSettings(): Settings {
   const pl = q.get('planet'); if (pl && PLANET_IDS.includes(pl as PlanetId)) s.planet = pl as PlanetId;
   const bi = q.get('biome'); if (bi && BIOMES.includes(bi as Biome)) s.biome = bi as Biome;
   s.curviness = num('curves', 0, 2) ?? s.curviness; s.hilliness = num('hills', 0, 2) ?? s.hilliness; s.roadWidth = num('width', 6, 11) ?? s.roadWidth;
+  const cq = q.get('car'); if (cq && CAR_IDS.includes(cq as CarId)) s.car = cq as CarId;
   const ql = q.get('quality'); if (ql && ql in PRESETS) s.quality = ql as Quality;
   return s;
 }

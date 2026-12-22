@@ -358,10 +358,12 @@ export class Props {
   /** Fill the casters of one cascade: light geometry, only what can throw a shadow into its box. */
   cast(i: number, cx: number, cy: number, cz: number, R: number, lx: THREE.Vector3, ly: THREE.Vector3): void {
     const store = this.casters[i]!; for (const p of store.values()) p.n = 0;
+    // the near map serves 34 m of depth (see LIGHTS): nothing further from the sun can matter, and what stands far up-sun may be simple
+    const sx = lx.y * ly.z - lx.z * ly.y, sy = lx.z * ly.x - lx.x * ly.z, sz = lx.x * ly.y - lx.y * ly.x;
     for (const [kind, l] of this.near) {
       const tree = KIND_ID[kind] < TREE_COUNT; if (i > 0 && FLAT.has(kind)) continue; if (i > 1 && !tree && !BIG.has(kind)) continue;
-      const want = i === 2 ? 2 : 1, lod = this.geos.has(`${kind}_lod${want}`) ? want : this.geos.has(`${kind}_lod1`) ? 1 : 0, p = this.pool(kind, lod, i); if (!p) continue; const d = l.d;
-      for (let k = 0, e = l.n * 8; k < e; k += 8) { const r = d[k + 7]!, dx = d[k]! - cx, dy = d[k + 1]! + r * 0.45 - cy, dz = d[k + 2]! - cz; if (Math.abs(dx * lx.x + dy * lx.y + dz * lx.z) < R + r * 0.7 && Math.abs(dx * ly.x + dy * ly.y + dz * ly.z) < R + r * 0.7) this.push(p, d, k); }
+      const want = i === 2 ? 2 : 1, lod = this.geos.has(`${kind}_lod${want}`) ? want : this.geos.has(`${kind}_lod1`) ? 1 : 0, p = this.pool(kind, lod, i); if (!p) continue; const d = l.d, q = i === 0 && this.geos.has(`${kind}_lod2`) ? this.pool(kind, 2, 0) : null, flat = FLAT.has(kind);
+      for (let k = 0, e = l.n * 8; k < e; k += 8) { const r = d[k + 7]!, dx = d[k]! - cx, dy = d[k + 1]! + r * 0.45 - cy, dz = d[k + 2]! - cz; if (Math.abs(dx * lx.x + dy * lx.y + dz * lx.z) < R + r * 0.7 && Math.abs(dx * ly.x + dy * ly.y + dz * ly.z) < R + r * 0.7) { const t = i === 0 ? dx * sx + dy * sy + dz * sz : 0; if (t < -36 - r || (flat && t > 20)) continue; this.push(q && t > 12 ? q : p, d, k); } }
     }
     this.flush(store);
   }

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { VEHICLE } from '../config/vehicle';
+import type { CarSpec } from '../config/cars';
+import type { Drivetrain } from '../physics/drivetrain';
 import type { Vehicle } from '../physics/vehicle';
+import { cabinLook } from './cabin';
 import { Driver } from './driver';
 import { patch, U, type PatchOptions } from './shared';
 import { Windshield, type WiperPose } from './windshield';
@@ -16,15 +18,16 @@ const v3 = (a: readonly number[]) => new THREE.Vector3(a[0], a[1], a[2]);
 
 const SHELL: PatchOptions = {
   steady: true,
-  vertPars: 'varying vec3 vLp;', vert: 'vLp=position;', key: 'shell',
-  fragPars: 'varying vec3 vLp; uniform float uDirt; float eBead;',
-  color: `{ vec2 q=abs(vEvNor.y)>.6?vLp.xz:abs(vEvNor.x)>.5?vLp.zy:vLp.xy; eBead=0.;
+  vertPars: 'varying vec3 vLp;varying float vInn;', vert: 'vLp=position; vInn=step(.70,position.y)*step(abs(position.z+.2),1.45)*step(dot(normalize(normal),normalize(position-vec3(0.,.55,-.1))),-.15);', key: 'shell',
+  fragPars: 'varying vec3 vLp; varying float vInn; uniform float uDirt; float eBead;',
+  // the inside face of the roof shell belongs to the cabin: dark, dry and matt
+  color: `if(vInn>.5) diffuseColor.rgb=vec3(.012); else { vec2 q=abs(vEvNor.y)>.6?vLp.xz:abs(vEvNor.x)>.5?vLp.zy:vLp.xy; eBead=0.;
     float low=smoothstep(.62,.12,vLp.y); float d=uDirt*(.12+low)*smoothstep(.25,.7,texture2D(uNoise,q*.7).r+low*.3); vec3 dc=uPlanet<.5?vec3(.16,.125,.085):uPal[0]*.8; diffuseColor.rgb=mix(diffuseColor.rgb,dc,clamp(d,0.,.8)); }`,
-  rough: '{ float up=normalize(vEvNor).y; float s=uSnow*smoothstep(.55,.85,up+.35*(texture2D(uNoise,vLp.xz*.9).r-.5))*uCarSnow; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.84,.87,.92),s); roughnessFactor=mix(roughnessFactor,.8,s); metalnessFactor*=1.-s; }',
-  normal: `if(uWet*(1.-uIndoor)>.02){ vec2 q=abs(vEvNor.y)>.6?vLp.xz:abs(vEvNor.x)>.5?vLp.zy:vLp.xy; vec2 p=q*62.; vec2 g=floor(p),f=fract(p)-.5; float n=hash12(g); vec2 o=(vec2(hash12(g+3.),hash12(g+7.))-.5)*.45; float rd=.16+.28*hash12(g+1.); vec2 e=f-o; float k=length(e)/rd; if(n<uWet*.8&&k<1.){ float fd=1.-smoothstep(3.,14.,distance(vEvPos,cameraPosition)); vec3 t1=normalize(cross(normal,vec3(.3,.9,.2))),t2=cross(normal,t1); normal=normalize(normal+(t1*e.x+t2*e.y)/rd*k*1.1*fd); } }`,
+  rough: 'if(vInn>.5){ roughnessFactor=.9; metalnessFactor=0.; } else { float up=normalize(vEvNor).y; float s=uSnow*smoothstep(.55,.85,up+.35*(texture2D(uNoise,vLp.xz*.9).r-.5))*uCarSnow; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.84,.87,.92),s); roughnessFactor=mix(roughnessFactor,.8,s); metalnessFactor*=1.-s; }',
+  normal: `if(vInn<.5&&gl_FrontFacing&&uWet*(1.-uIndoor)>.02){ vec2 q=abs(vEvNor.y)>.6?vLp.xz:abs(vEvNor.x)>.5?vLp.zy:vLp.xy; vec2 p=q*62.; vec2 g=floor(p),f=fract(p)-.5; float n=hash12(g); vec2 o=(vec2(hash12(g+3.),hash12(g+7.))-.5)*.45; float rd=.16+.28*hash12(g+1.); vec2 e=f-o; float k=length(e)/rd; if(n<uWet*.8&&k<1.){ float fd=1.-smoothstep(3.,14.,distance(vEvPos,cameraPosition)); vec3 t1=normalize(cross(normal,vec3(.3,.9,.2))),t2=cross(normal,t1); normal=normalize(normal+(t1*e.x+t2*e.y)/rd*k*1.1*fd); } }`,
 };
 
-/** Loads the Volt GT, owns every animated part, its lamps, screens and the glass. */
+/** Loads the car, owns every animated part, its lamps, screens and the glass. */
 export class CarModel {
   readonly root = new THREE.Group();
   /** Headlights live outside `root`: hiding the car for the probe must not change the number of lights, which would recompile every shader. */
@@ -33,7 +36,7 @@ export class CarModel {
   windshield!: Windshield;
   readonly wipers: WiperPose[] = [];
   readonly spots: THREE.SpotLight[] = [];
-  readonly paint = { value: new THREE.Color('#1d5b78') };
+  readonly paint = { value: new THREE.Color('#4d5a61') };
   private readonly mats = new Map<string, THREE.Material>();
   private readonly dirt = { value: 0 };
   private readonly carSnow = { value: 1 };
@@ -50,14 +53,19 @@ export class CarModel {
   screenGain = 1;
   readonly ambient = new THREE.Color('#ff9a4a');
 
-  constructor() {
+  /** lit instrument faces of a car with real needles */
+  readonly dials = new THREE.MeshStandardMaterial({ roughness: 0.2, metalness: 0 });
+  readonly needles = { rpm: 0, speed: 0, fuel: 0, oil: 0, water: 0 };
+
+  constructor(readonly spec: CarSpec) {
+    patch(this.dials, { key: 'dials', noFog: true, steady: true }); const len = spec.front + spec.rear;
     for (const m of [this.screens.driver, this.screens.center]) { m.onBeforeCompile = x => { x.fragmentShader = x.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a=0.;'); }; }
     // soft occlusion under the car: shadow maps alone leave it floating on overcast days
-    const cs = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 5.5).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, vertexShader: 'varying vec2 q;void main(){q=position.xz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying vec2 q;void main(){vec2 d=abs(q)-vec2(.66,2.0);float r=length(max(d,0.))+min(max(d.x,d.y),0.);float a=smoothstep(.52,-.30,r);gl_FragColor=vec4(0.,0.,0.,a*a*.86);}' }));
+    const cs = new THREE.Mesh(new THREE.PlaneGeometry(2.5, len + 0.8).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, vertexShader: 'varying vec2 q;void main(){q=position.xz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: `varying vec2 q;void main(){vec2 d=abs(q)-vec2(.66,${(len / 2 - 0.36).toFixed(3)});float r=length(max(d,0.))+min(max(d.x,d.y),0.);float a=smoothstep(.52,-.30,r);gl_FragColor=vec4(0.,0.,0.,a*a*.86);}` }));
     cs.position.y = 0.022; cs.renderOrder = 1; this.root.add(cs);
     for (const s of [-1, 1]) {
       const l = new THREE.SpotLight(0xfff1de, 0, 210, 0.60, 0.25, 1.15); l.map = beam; l.shadow.mapSize.set(8, 8);
-      l.position.set(s * 0.68, 0.62, -2.05); l.target.position.set(s * 1.6, 0.35, -36);
+      l.position.set(s * spec.lamp[0], spec.lamp[1], spec.lamp[2]); l.target.position.set(s * 1.6, 0.35, -36);
       this.spots.push(l); this.lamps.add(l, l.target);
     }
   }
@@ -87,8 +95,8 @@ export class CarModel {
     if (exterior) patch(m, shell);
     else {
       // The cabin receives sky light only through its windows
-      m.envMapIntensity = n === 'mirror' ? 0.9 : 0.62;
-      patch(m, { key: 'cabin', noFog: true, steady: true });
+      m.envMapIntensity = n === 'mirror' ? 0.9 : 0.62; m.normalMap = null; m.map = null;
+      patch(m, cabinLook(n));
     }
     this.mats.set(key, m);
     return m;
@@ -107,14 +115,14 @@ export class CarModel {
       if (src.name === 'glass_windscreen') { const ws = top.userData.size ? top : o; swaps.push(() => this.glass(ws, o, r)); }
       else if (src.name === 'glass') { o.userData.side = true; o.renderOrder = 20; }
       else if (src.name === 'lamp_glass') { o.material = new THREE.MeshStandardMaterial({ color: 0xcfd8dd, transparent: true, opacity: 0.16, roughness: 0.03, metalness: 0.1 }); o.renderOrder = 18; o.castShadow = false; patch(o.material as THREE.MeshStandardMaterial, { key: 'lampglass', steady: true }); }
-      else if (src.name === 'screen_driver') o.material = this.screens.driver;
+      else if (src.name === 'screen_driver') o.material = this.spec.petrol ? this.dials : this.screens.driver;
       else if (src.name === 'screen_center') o.material = this.screens.center;
       else o.material = this.convert(src, exterior && !/seat|interior/.test(name));
     });
     swaps.forEach(f => f());
     const side = this.windshield.material('side');
     gltf.traverse(o => { if (o instanceof THREE.Mesh && o.userData.side) o.material = side; });
-    for (const k of ['steering_wheel', 'pedal_throttle', 'pedal_brake', 'stalk_L', 'stalk_R', 'gear_selector', 'wiper_L', 'wiper_R', 'hub_FL', 'hub_FR', 'hub_RL', 'hub_RR']) {
+    for (const k of ['steering_wheel', 'pedal_throttle', 'pedal_brake', 'stalk_L', 'stalk_R', 'gear_selector', 'wiper_L', 'wiper_R', 'hub_FL', 'hub_FR', 'hub_RL', 'hub_RR', 'needle_rpm', 'needle_speed', 'needle_fuel', 'needle_oil', 'needle_water']) {
       const n = this.nodes.get(k); if (n) this.rest.set(k, { p: n.position.clone(), q: n.quaternion.clone() });
     }
   }
@@ -132,9 +140,9 @@ export class CarModel {
   private driver: Driver | null = null;
   /** Gloves and sleeves reuse the cabin's leather and cloth grain. */
   loadDriver(root: THREE.Object3D): void {
-    const w = this.rest.get('steering_wheel'); if (!w) return; const grain = (n: string) => (this.mats.get(n + '#i') as THREE.MeshStandardMaterial | undefined)?.normalMap ?? null, src = new Map<string, THREE.MeshStandardMaterial>();
+    const w = this.rest.get('steering_wheel'); if (!w) return; const src = new Map<string, THREE.MeshStandardMaterial>();
     root.traverse(o => { if (o instanceof THREE.Mesh) { const m = o.material as THREE.MeshStandardMaterial; src.set(m.name, m); } });
-    this.driver = new Driver(root, w.p, w.q, name => { const m = src.get(name)!; m.normalMap = name.startsWith('glove') ? grain('leather_dark') : name.startsWith('sleeve') ? grain('headliner') : null; m.normalScale.setScalar(name.startsWith('glove') ? 0.55 : 0.8); return this.convert(m, false); });
+    this.driver = new Driver(root, w.p, w.q, name => this.convert(src.get(name)!, false), this.spec.roundWheel);
     this.driver.group.visible = false; this.root.add(this.driver.group);
   }
   private emit(name: string, v: number): void { for (const s of ['#e', '#i']) { const m = this.mats.get(name + s) as THREE.MeshStandardMaterial | undefined; if (m) m.emissiveIntensity = v; } }
@@ -163,7 +171,7 @@ export class CarModel {
   }
 
   braking = false;
-  update(v: Vehicle, s: CarView, rain: number, snow: number, air: number, g: number, warm: number, indoor: boolean): void {
+  update(v: Vehicle<Drivetrain>, s: CarView, rain: number, snow: number, air: number, g: number, warm: number, indoor: boolean): void {
     for (const [i, tag] of ['FL', 'FR', 'RL', 'RR'].entries()) {
       const w = v.wheels[i]!, h = this.nodes.get('hub_' + tag), r = this.rest.get('hub_' + tag), sp = this.nodes.get('wheel_' + tag);
       if (!h || !r || !sp) continue;
@@ -175,6 +183,7 @@ export class CarModel {
     this.set('pedal_throttle', X, s.throttle * 0.26); this.set('pedal_brake', X, s.brake * 0.22);
     this.set('stalk_R', X, this.wiperMode === 'off' ? 0 : -0.12); this.set('stalk_L', NZ, s.indicator * 0.16);
     this.set('gear_selector', X, s.reverse ? -0.16 : 0.08);
+    if (this.spec.petrol) for (const k of ['rpm', 'speed', 'fuel', 'oil', 'water'] as const) this.set('needle_' + k, NZ, this.needles[k]);
     const sheltered = indoor ? 0 : 1;
     this.wipe(s.dt, Math.max(rain * sheltered, snow * 0.8 * sheltered));
     this.windshield?.update(s.dt, rain * sheltered, snow * sheltered, Math.abs(v.speed), air, g, warm, this.wipers);
@@ -183,13 +192,13 @@ export class CarModel {
     this.emit('led_amber', s.indicator !== 0 && s.time % 0.8 < 0.4 ? 14 : 0); this.emit('ambient_light', 0.06 + 0.42 * U.uNight.value);
     for (const l of this.spots) l.intensity = L * 330;
     this.dirt.value = s.dirt; this.carSnow.value = s.snow;
-    const gl = this.screenGain; this.screens.driver.color.setScalar(gl); this.screens.center.color.setScalar(gl);
+    const gl = this.screenGain; this.screens.driver.color.setScalar(gl); this.screens.center.color.setScalar(gl); this.dials.emissive.setScalar(gl * (0.05 + 0.26 * U.uNight.value + 0.10 * L));
     U.uCar.value.copy(this.root.matrixWorld).invert();
   }
   /** Place the model: root origin is on the ground below the centre of gravity. */
   pose(p: THREE.Vector3, q: THREE.Quaternion, origin: THREE.Vector3): void {
     this.root.quaternion.copy(q);
-    this.root.position.set(0, -VEHICLE.cgHeight, 0).applyQuaternion(q).add(p).sub(origin);
+    this.root.position.set(0, -this.spec.chassis.cgHeight, 0).applyQuaternion(q).add(p).sub(origin);
     this.root.updateMatrixWorld(true); this.lamps.position.copy(this.root.position); this.lamps.quaternion.copy(q); this.lamps.updateMatrixWorld(true);
   }
   setPaint(c: string): void { this.paint.value.set(c); }

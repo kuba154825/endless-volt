@@ -1,16 +1,19 @@
 import * as THREE from 'three';
+import type { CarSpec } from '../config/cars';
 import type { Terrain } from '../world/terrain';
 import { newInfo } from '../world/terrain';
 import { newRoadPoint } from '../world/road';
 
 export const CAMERAS = ['Cockpit', 'Chase', 'Hood', 'Cinematic', 'Orbit'] as const;
 export interface CamInput { x: number; y: number; wheel: number; dragging: boolean }
-const EYE = new THREE.Vector3(-0.37, 1.035, 0.235), HOOD = new THREE.Vector3(0, 1.0, -1.18), UP = new THREE.Vector3(0, 1, 0);
+const UP = new THREE.Vector3(0, 1, 0);
 const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 - Math.exp(-k * dt));
 
 /** All camera rigs work in world space (doubles) and only subtract the floating origin at the end. */
 export class Cameras {
   mode = 1;
+  private readonly eye: THREE.Vector3; private readonly hood: THREE.Vector3;
+  constructor(car: CarSpec) { this.eye = new THREE.Vector3(...car.eye); this.hood = new THREE.Vector3(...car.hood); this.dist = car.chase; }
   readonly pos = new THREE.Vector3(); readonly quat = new THREE.Quaternion(); fov = 62;
   private yaw = 0; private pitch = 0; private idle = 0;
   private chaseYaw = 0; private chasePitch = 0; private orbitYaw = 2.5; private orbitPitch = 0.22; private dist = 6.4; private init = true;
@@ -34,12 +37,12 @@ export class Cameras {
         // the head lags a little behind the car
         this.head.x = damp(this.head.x, THREE.MathUtils.clamp(-accLat * 0.0022, -0.02, 0.02), 5, dt); this.head.z = damp(this.head.z, THREE.MathUtils.clamp(accLong * 0.0028, -0.022, 0.022), 5, dt);
         this.head.y = damp(this.head.y, (Math.sin(this.t * 23) + Math.sin(this.t * 31.7)) * 0.0006 * (calm + rough * 60 * Math.min(1, calm * 3)), 30, dt);
-        this.pos.copy(EYE).add(this.head); if (Math.abs(this.yaw) > 1.2) this.pos.x += Math.sign(this.yaw) * -0.04; this.pos.applyQuaternion(carQ).add(carPos);
+        this.pos.copy(this.eye).add(this.head); if (Math.abs(this.yaw) > 1.2) this.pos.x += Math.sign(this.yaw) * -0.04; this.pos.applyQuaternion(carQ).add(carPos);
         this.quat.copy(carQ).multiply(Q1.setFromEuler(this.e.set(this.pitch - 0.115, this.yaw - accLat * 0.0012, -accLat * 0.0010)));
         this.fov = baseFov; break;
       }
       case 2: {
-        this.pos.copy(HOOD).applyQuaternion(carQ).add(carPos); this.quat.copy(carQ).multiply(Q1.setFromEuler(this.e.set(-0.05, 0, 0))); this.fov = baseFov + 4; break;
+        this.pos.copy(this.hood).applyQuaternion(carQ).add(carPos); this.quat.copy(carQ).multiply(Q1.setFromEuler(this.e.set(-0.05, 0, 0))); this.fov = baseFov + 4; break;
       }
       case 1: {
         this.yaw -= lookX; this.pitch = THREE.MathUtils.clamp(this.pitch + lookY, -0.15, 0.9); if (this.idle > 2.2 && !inp.dragging) { this.yaw = damp(this.yaw, 0, 1.6, dt); this.pitch = damp(this.pitch, 0, 1.6, dt); }
@@ -52,7 +55,7 @@ export class Cameras {
       }
       case 4: {
         this.orbitYaw -= lookX; this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + lookY, -0.12, 1.4); this.dist = THREE.MathUtils.clamp(this.dist * (1 + inp.wheel * 0.0007), 3.2, 45); if (this.idle > 6) this.orbitYaw += dt * 0.06;
-        this.b.copy(carPos).y += 0.6; const p = this.orbitPitch, y = this.orbitYaw; this.pos.set(this.b.x + Math.sin(y) * Math.cos(p) * this.dist, this.b.y + Math.sin(p) * this.dist, this.b.z + Math.cos(y) * Math.cos(p) * this.dist); this.clear(terrain, 0.35); this.aim(this.b, 0, 0, 0); this.fov = baseFov - 16; break;
+        this.b.copy(carPos).y += 0.6; const p = this.orbitPitch, y = this.orbitYaw; this.pos.set(this.b.x + Math.sin(y) * Math.cos(p) * this.dist, this.b.y + Math.sin(p) * this.dist, this.b.z + Math.cos(y) * Math.cos(p) * this.dist); this.inTunnel(terrain, carPos); this.clear(terrain, 0.35); this.aim(this.b, 0, 0, 0); this.fov = baseFov - 16; break;
       }
       case 3: {
         this.spotT += dt; const away = this.spot.distanceTo(carPos);
@@ -72,6 +75,10 @@ export class Cameras {
   }
   beginFree(): void { this.e.setFromQuaternion(this.quat); this.free.pos.copy(this.pos); this.free.yaw = this.e.y; this.free.pitch = this.e.x; this.free.fov = this.fov; }
   private aim(t: THREE.Vector3, dx: number, dy: number, dz: number): void { this.m.lookAt(this.pos, this.a.set(t.x + dx, t.y + dy, t.z + dz), UP); this.quat.setFromRotationMatrix(this.m); }
+  /** In a tunnel the orbiting camera comes closer instead of leaving through the wall. */
+  private inTunnel(t: Terrain, car: THREE.Vector3): void {
+    t.query(car.x, car.z, 0, this.info); if (this.info.tunnel <= 0) return; for (let i = 0; i < 14; i++) { t.query(this.pos.x, this.pos.z, 0, this.info); if (this.info.d < t.road.halfWidth + 0.8) return; this.pos.lerp(this.b, 0.12); }
+  }
   private clear(t: Terrain, h: number): void { t.query(this.pos.x, this.pos.z, 0, this.info); if (this.info.tunnel > 0 && this.info.d < t.road.halfWidth + 2) { t.road.at(this.info.s, this.rp); this.pos.y = THREE.MathUtils.clamp(this.pos.y, this.rp.y + h, this.rp.y + 4.6); return; } if (this.info.onBridge) return; const g = Math.max(this.info.h, this.info.waterY) + h; if (this.pos.y < g) this.pos.y = g; }
 }
 const Q1 = new THREE.Quaternion();

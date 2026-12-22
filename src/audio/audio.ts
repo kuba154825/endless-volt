@@ -4,6 +4,8 @@ export interface AudioState {
   speed: number; motorRpm: number; torque: number; throttle: number; surface: SurfaceType; wet: number; slide: number; contact: boolean;
   rain: number; wind: number; snow: number; indoor: number; cockpit: boolean; airDensity: number; wiperPhase: number; night: number; season: number;
   planet: string; biomeForest: number; indicator: boolean;
+  /** petrol car only */
+  engine: { rpm: number; load: number; cut: boolean; boost: number } | null;
 }
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 type Band = { src: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode };
@@ -42,6 +44,7 @@ export class Audio {
     for (const [mul, lvl, type] of [[1, 0.05, 'sine'], [8, 0.075, 'sine'], [12.02, 0.05, 'triangle'], [24.05, 0.028, 'sine'], [48.1, 0.010, 'sine']] as const) {
       const o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.value = 40; g.gain.value = 0; o.connect(g).connect(this.structure); o.start(); this.osc.push({ o, g, mul, lvl });
     }
+    this.flatSix(c);
     const band = (name: string, buf: AudioBuffer, type: BiquadFilterType, f: number, q: number, to: AudioNode) => {
       const src = c.createBufferSource(), filter = c.createBiquadFilter(), gain = c.createGain(); src.buffer = buf; src.loop = true; src.playbackRate.value = 0.94 + Math.random() * 0.12; filter.type = type; filter.frequency.value = f; filter.Q.value = q; gain.gain.value = 0;
       src.connect(filter).connect(gain).connect(to); src.start(0, Math.random() * 3); this.bands[name] = { src, filter, gain };
@@ -52,6 +55,32 @@ export class Audio {
     // reverb impulse for music and thunder
     const ir = c.createBuffer(2, c.sampleRate * 4, c.sampleRate); for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3.2; }
     this.reverb = c.createConvolver(); this.reverb.buffer = ir; const rg = c.createGain(); rg.gain.value = 0.55; this.reverb.connect(rg).connect(this.musicBus);
+  }
+  private six: { osc: OscillatorNode[]; soft: GainNode; hard: GainNode; drive: GainNode; tone: BiquadFilterNode; body: BiquadFilterNode; out: GainNode; intake: GainNode; pulse: GainNode; breath: BiquadFilterNode; hiss: GainNode } | null = null; private nextPop = 0; private lastRpm = 0;
+  /** Boxer engine from one repeating four-stroke cycle: harmonic n of rpm/120 is engine order n/2, so 6, 12, 18 are the firings and 3, 9, 15 the uneven beat of the two banks. */
+  private flatSix(c: AudioContext): void {
+    const wave = (h: Record<number, number>) => { const re = new Float32Array(40), im = new Float32Array(40); for (const [k, a] of Object.entries(h)) { const n = Number(k), p = (n * 2.399) % 6.283; re[n] = a * Math.cos(p); im[n] = a * Math.sin(p); } return c.createPeriodicWave(re, im); };
+    const soft = wave({ 1: 0.05, 2: 0.07, 3: 0.34, 4: 0.06, 5: 0.05, 6: 1, 7: 0.05, 9: 0.26, 12: 0.42, 15: 0.10, 18: 0.16, 24: 0.06 }), hard = wave({ 1: 0.05, 2: 0.06, 3: 0.42, 5: 0.10, 6: 0.85, 7: 0.10, 8: 0.09, 9: 0.62, 11: 0.14, 12: 0.80, 13: 0.12, 15: 0.50, 18: 0.58, 21: 0.32, 24: 0.36, 27: 0.20, 30: 0.22, 33: 0.12, 36: 0.14 });
+    const g = (v: number) => { const x = c.createGain(); x.gain.value = v; return x; }, bq = (t: BiquadFilterType, f: number, q: number, db = 0) => { const x = c.createBiquadFilter(); x.type = t; x.frequency.value = f; x.Q.value = q; x.gain.value = db; return x; };
+    const s = g(0), h = g(0), drive = g(1), shape = c.createWaveShaper(), curve = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = i / 512 - 1; curve[i] = Math.tanh(1.9 * x + 0.22 * x * x); } shape.curve = curve; shape.oversample = '2x';
+    const body = bq('peaking', 190, 1.1, 5), tone = bq('lowpass', 900, 0.8), out = g(0); drive.connect(shape).connect(body).connect(tone).connect(out).connect(this.structure); s.connect(drive); h.connect(drive);
+    const osc = ([[soft, s, -3], [soft, s, 4], [hard, h, 0], [hard, h, 7]] as const).map(([w, to, det]) => { const o = c.createOscillator(); o.setPeriodicWave(w); o.frequency.value = 7; o.detune.value = det; o.connect(to); o.start(); return o; });
+    // induction: breath gated by the firing pulses, and turbo hiss on top
+    const n = c.createBufferSource(); n.buffer = this.noise; n.loop = true; const breath = bq('bandpass', 500, 0.9), intake = g(0), pulse = g(0), hiss = g(0), hp = bq('bandpass', 5200, 1.4); osc[0]!.connect(pulse).connect(intake.gain); n.connect(breath).connect(intake).connect(this.structure); n.connect(hp).connect(hiss).connect(this.structure); n.start();
+    this.six = { osc, soft: s, hard: h, drive, tone, body, out, intake, pulse, breath, hiss };
+  }
+  private engine(e: NonNullable<AudioState['engine']>, cockpit: boolean): void {
+    const x = this.six!, t = this.ctx!.currentTime, rev = clamp(e.rpm / 7400, 0, 1.05), L = e.cut ? 0 : clamp(e.load, 0, 1), on = clamp(e.rpm / 400, 0, 1), set = (p: AudioParam, v: number, k = 0.04) => p.setTargetAtTime(v, t, k);
+    for (const o of x.osc) set(o.frequency, clamp(e.rpm / 120, 1, 90), 0.018);
+    set(x.soft.gain, 0.34 * (1 - 0.65 * L)); set(x.hard.gain, 0.10 + 0.52 * L * (0.45 + 0.55 * rev)); set(x.drive.gain, 0.65 + 0.9 * L); set(x.body.frequency, 130 + 260 * rev, 0.1);
+    set(x.tone.frequency, (380 + 1500 * rev + 3600 * L * (0.25 + 0.75 * rev)) * (cockpit ? 0.72 : 1.15)); set(x.out.gain, on * (0.075 + 0.075 * rev + 0.20 * L * (0.45 + 0.55 * rev)) * (cockpit ? 0.8 : 1), 0.05);
+    set(x.breath.frequency, 260 + 1500 * rev); set(x.intake.gain, on * 0.05 * L * (0.3 + rev)); set(x.pulse.gain, on * 0.10 * L * (0.3 + rev)); set(x.hiss.gain, 0.010 * clamp(e.boost, 0, 1.2) * rev * (cockpit ? 1 : 0.6), 0.15);
+    // unburnt mixture lights up in the hot pipes when the throttle snaps shut, and a dull thud on fast upshifts
+    if (e.cut && e.rpm > 3300 && t > this.nextPop) { this.nextPop = t + 0.05 + Math.random() * 0.34; if (Math.random() < 0.55) this.pop((0.05 + 0.10 * Math.random()) * rev * (cockpit ? 0.6 : 1), 260 + Math.random() * 900); }
+    if (L > 0.6 && this.lastRpm - e.rpm > 420 && e.rpm > 2500 && t > this.nextPop) { this.nextPop = t + 0.3; this.pop(0.13 * (cockpit ? 0.6 : 1), 420); } this.lastRpm = e.rpm;
+  }
+  private pop(level: number, f: number): void {
+    const c = this.ctx!, t = c.currentTime, n = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain(); n.buffer = this.noise; b.type = 'lowpass'; b.frequency.value = f; b.Q.value = 2.2; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level * 3, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.075); n.connect(b).connect(g).connect(this.structure); n.start(t, Math.random() * 3); n.stop(t + 0.09);
   }
   setVolumes(v: number, music: number, muted: boolean): void {
     this.volume = v; this.musicVol = music; this.muted = muted; const c = this.ctx; if (!c) return;
@@ -65,9 +94,10 @@ export class Audio {
     // --- motor: pitch follows rpm, level follows torque; regeneration sits a little higher and purer
     const f = Math.abs(s.motorRpm) / 60, load = clamp(Math.abs(s.torque) / 400, 0, 1), regen = s.torque * s.motorRpm < 0;
     for (const [i, o] of this.osc.entries()) {
-      const hz = f * o.mul * (regen && i > 1 ? 1.004 : 1), lvl = o.lvl * (0.10 + 1.25 * Math.sqrt(load)) * clamp(f / 12, 0, 1) * (hz > 9000 ? 0 : hz > 4500 ? (9000 - hz) / 4500 : 1) * (regen ? (i === 1 ? 1.25 : 0.7) : 1);
+      const hz = f * o.mul * (regen && i > 1 ? 1.004 : 1), lvl = s.engine ? 0 : o.lvl * (0.10 + 1.25 * Math.sqrt(load)) * clamp(f / 12, 0, 1) * (hz > 9000 ? 0 : hz > 4500 ? (9000 - hz) / 4500 : 1) * (regen ? (i === 1 ? 1.25 : 0.7) : 1);
       o.o.frequency.setTargetAtTime(clamp(hz, 12, 12000), t, 0.03); o.g.gain.setTargetAtTime(lvl * (s.cockpit ? 0.6 : 1), t, 0.05);
     }
+    if (s.engine) this.engine(s.engine, s.cockpit);
     // --- tyres
     const roll = s.contact ? clamp(v / 42, 0, 1.2) : 0, loose = s.surface === 'gravel' || s.surface === 'regolith' ? 1 : s.surface === 'grass' ? 0.5 : 0, snow = s.surface === 'snow' || s.surface === 'ice' ? 1 : 0;
     this.set('roll', 0.34 * roll ** 1.1 * (1 + loose * 0.8) * (1 - snow * 0.35), 110 + v * 5 + loose * 60);

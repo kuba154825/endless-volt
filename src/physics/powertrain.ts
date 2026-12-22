@@ -1,5 +1,6 @@
 import { AUX, MOTOR, PACK, REGEN_DECEL, VEHICLE, type RegenMode } from '../config/vehicle';
 import { Battery } from './battery';
+import type { Drivetrain } from './drivetrain';
 import { limitTorqueByPower, maxTorque, motorLoss, MAX_OMEGA } from './motor';
 
 export interface PowertrainInput {
@@ -23,6 +24,8 @@ export interface PowertrainInput {
   regenLimit: number;
   /** Insulated pack for other planets: ambient exchange is scaled down. */
   insulation: number;
+  /** Petrol car: hold lower gears. */
+  sport?: boolean;
 }
 
 export interface PowertrainOutput {
@@ -51,7 +54,7 @@ const smooth = (a: number, b: number, x: number) => {
 };
 
 /** Battery + inverter + motor + gearbox + auxiliaries + thermal management. Pure, renderer independent. */
-export class Powertrain {
+export class Powertrain implements Drivetrain {
   readonly battery = new Battery();
   motorTorque = 0;
   motorTempC = 30;
@@ -68,8 +71,8 @@ export class Powertrain {
   private cabinC = 20;
   private readonly out: PowertrainOutput = { wheelTorque: 0, frictionForce: 0 };
 
-  reset(): void {
-    this.battery.reset(1, 25);
+  reset(level = 1): void {
+    this.battery.reset(level, 25);
     this.motorTorque = 0;
     this.motorTempC = 30;
     this.motorPowerDC = 0;
@@ -204,4 +207,9 @@ export class Powertrain {
 
   /** Electrical power at the terminals right now (W, + = discharge). */
   get batteryPower(): number { return this.battery.voltage * this.battery.current; }
+  get sourcePower(): number { return this.batteryPower; }
+  get level(): number { return this.battery.soc; }
+  get shaftTorque(): number { return this.motorTorque; }
+  get shaftOmega(): number { return this.motorOmega; }
+  readonly reflectedInertia = MOTOR.rotorInertia * MOTOR.gear ** 2;
 }

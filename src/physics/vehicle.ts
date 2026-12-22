@@ -1,5 +1,7 @@
 import { Quaternion, Vector3 } from 'three';
-import { MOTOR, VEHICLE as C, type RegenMode } from '../config/vehicle';
+import { CARS, type Chassis } from '../config/cars';
+import type { RegenMode } from '../config/vehicle';
+import type { Drivetrain } from './drivetrain';
 import { Powertrain, type PowertrainInput } from './powertrain';
 import { newSample, type Ground, type GroundSample } from './surface';
 
@@ -25,8 +27,9 @@ export interface Controls {
   headlights: boolean;
   wipers: 0 | 1 | 2;
   climate: boolean;
+  sport: boolean;
 }
-export const newControls = (): Controls => ({ throttle: 0, brake: 0, steer: 0, gear: 1, regenMode: 'low', headlights: false, wipers: 0, climate: true });
+export const newControls = (): Controls => ({ throttle: 0, brake: 0, steer: 0, gear: 1, regenMode: 'low', headlights: false, wipers: 0, climate: true, sport: false });
 
 export interface Wheel {
   readonly local: Vector3; // hub position at rest, body space
@@ -51,7 +54,6 @@ export interface Wheel {
 const SUSPENSION = {
   travel: 0.1, // droop below static, m
   bump: 0.085, // usable compression above static before the bump stop
-  frequency: 1.45, // Hz ride frequency on Earth
   damping: 0.42, // ratio in bump
   reboundScale: 1.5,
   antiRollFront: 26000,
@@ -68,13 +70,12 @@ function slipCurve(rho: number): number {
   return 0.86 + 0.14 * Math.exp(-(rho - 1) * 0.55);
 }
 
-export class Vehicle {
-  readonly position = new Vector3(0, C.cgHeight, 0); // centre of gravity
+export class Vehicle<P extends Drivetrain = Powertrain> {
+  readonly position = new Vector3(); // centre of gravity
   readonly orientation = new Quaternion();
   readonly velocity = new Vector3();
   readonly angular = new Vector3(); // world space
   readonly wheels: Wheel[] = [];
-  readonly powertrain = new Powertrain();
   steerAngle = 0;
   speed = 0; // signed forward speed, m/s
   accelLong = 0;
@@ -105,10 +106,11 @@ export class Vehicle {
     headlights: false, wipers: 0, climate: true, tractionLimit: 1, regenLimit: 1, insulation: 1,
   };
 
-  constructor() {
+  constructor(readonly chassis: Chassis = CARS.volt.chassis, readonly powertrain: P = new Powertrain() as Drivetrain as P) {
+    this.position.y = chassis.cgHeight;
     for (const [front, left] of [[true, true], [true, false], [false, true], [false, false]] as const) {
       this.wheels.push({
-        local: new Vector3((left ? -1 : 1) * C.track / 2, C.wheelRadius - C.cgHeight, front ? -C.cgToFront : C.wheelbase - C.cgToFront),
+        local: new Vector3((left ? -1 : 1) * this.chassis.track / 2, this.chassis.wheelRadius - this.chassis.cgHeight, front ? -this.chassis.cgToFront : this.chassis.wheelbase - this.chassis.cgToFront),
         front, left, omega: 0, angle: 0, steer: 0, compression: 0, load: 0, contact: false, slipRatio: 0, slipAngle: 0,
         slide: 0, fx: 0, fy: 0, abs: 1, ground: newSample(), contactPoint: new Vector3(),
       });
@@ -123,7 +125,7 @@ export class Vehicle {
     this.t2.set(0, 1, 0).applyQuaternion(this.orientation);
     this.q.setFromUnitVectors(this.t2, normal);
     this.orientation.premultiply(this.q).normalize();
-    this.position.set(x, y, z).addScaledVector(normal, C.cgHeight);
+    this.position.set(x, y, z).addScaledVector(normal, this.chassis.cgHeight);
     this.velocity.set(0, 0, 0);
     this.angular.set(0, 0, 0);
     this.speed = this.steerAngle = 0;
@@ -137,24 +139,24 @@ export class Vehicle {
 
   /** Translational + rotational kinetic energy, J. */
   kineticEnergy(): number {
-    const I = C.inertia;
+    const I = this.chassis.inertia;
     this.t1.copy(this.angular).applyQuaternion(this.q.copy(this.orientation).invert());
-    let e = 0.5 * C.mass * this.velocity.lengthSq() + 0.5 * (I.pitch * this.t1.x ** 2 + I.yaw * this.t1.y ** 2 + I.roll * this.t1.z ** 2);
-    const Iw = C.wheelInertia + (MOTOR.rotorInertia * MOTOR.gear ** 2) / 4;
+    let e = 0.5 * this.chassis.mass * this.velocity.lengthSq() + 0.5 * (I.pitch * this.t1.x ** 2 + I.yaw * this.t1.y ** 2 + I.roll * this.t1.z ** 2);
+    const Iw = this.chassis.wheelInertia + this.powertrain.reflectedInertia / 4;
     for (const w of this.wheels) e += 0.5 * Iw * w.omega ** 2;
     return e;
   }
   springEnergy(g: number): number {
-    const k = (C.mass / 4) * (2 * Math.PI * SUSPENSION.frequency) ** 2 * (g / 9.81);
+    const k = (this.chassis.mass / 4) * (2 * Math.PI * this.chassis.rideFrequency) ** 2 * (g / 9.81);
     let e = 0;
     const stat = this.staticDeflection(g, k);
     for (const w of this.wheels) e += 0.5 * k * (w.compression + stat) ** 2;
     return e;
   }
-  private staticDeflection(g: number, k: number): number { return (C.mass * g) / 4 / k; }
+  private staticDeflection(g: number, k: number): number { return (this.chassis.mass * g) / 4 / k; }
 
   step(c: Controls, env: Environment, ground: Ground, dt: number): void {
-    const m = C.mass, g = env.gravity, R = C.wheelRadius;
+    const m = this.chassis.mass, g = env.gravity, R = this.chassis.wheelRadius;
     const { fwd, right, up, force, torque, t1, t2, t3, t4, n } = this;
     fwd.set(0, 0, -1).applyQuaternion(this.orientation);
     right.set(1, 0, 0).applyQuaternion(this.orientation);
@@ -167,37 +169,37 @@ export class Vehicle {
     // --- Aerodynamics
     t1.set(v.x - env.windX, v.y, v.z - env.windZ);
     const air = t1.length();
-    const dragMag = 0.5 * env.airDensity * C.cdA * air;
+    const dragMag = 0.5 * env.airDensity * this.chassis.cdA * air;
     force.addScaledVector(t1, -dragMag);
     this.dragPower = dragMag * t1.dot(v);
     this.loss.drag += this.dragPower * dt;
-    force.addScaledVector(up, 0.5 * env.airDensity * C.liftCoefficientArea * air * air);
+    force.addScaledVector(up, 0.5 * env.airDensity * this.chassis.liftCoefficientArea * air * air);
 
     // --- Steering: the lock shrinks with speed so full keyboard input stays inside the grip limit
     let gripAvg = 0;
     for (const w of this.wheels) gripAvg += w.ground.grip * 0.25;
-    gripAvg *= env.gripScale;
+    gripAvg *= env.gripScale * this.chassis.grip;
     const latMax = 0.92 * gripAvg * g;
-    const curveLock = Math.atan((C.wheelbase * latMax) / Math.max(1, speed * speed)) + 0.055 * Math.min(1.6, this.wheels[0]!.ground.peak);
+    const curveLock = Math.atan((this.chassis.wheelbase * latMax) / Math.max(1, speed * speed)) + 0.055 * Math.min(1.6, this.wheels[0]!.ground.peak);
     const lock = Math.min(0.6, curveLock);
     this.steerAngle = c.steer * lock;
 
     // --- Powertrain
     const pt = this.powertrain;
     const w = this.wheels;
-    const fs = C.frontDriveShare;
+    const fs = this.chassis.frontDriveShare;
     const meanOmega = ((w[0]!.omega + w[1]!.omega) * fs + (w[2]!.omega + w[3]!.omega) * (1 - fs)) / 2;
     const i = this.ptIn;
     i.throttle = c.throttle; i.brake = c.brake; i.regenMode = c.regenMode; i.gear = c.gear; i.wheelOmega = meanOmega;
     i.grip = gripAvg; i.gravity = g; i.ambientC = env.ambientC; i.headlights = c.headlights; i.wipers = c.wipers;
-    i.climate = c.climate; i.tractionLimit = this.tc; i.insulation = env.insulation;
+    i.climate = c.climate; i.tractionLimit = this.tc; i.insulation = env.insulation; i.sport = c.sport;
     i.regenLimit = Math.min(w[0]!.abs, w[1]!.abs, w[2]!.abs, w[3]!.abs);
     const out = pt.step(i, dt);
     const axleTorque = [out.wheelTorque * fs, out.wheelTorque * (1 - fs)];
 
     // --- Stability control: compare yaw rate with what the driver asks for
     const yawRate = -this.angular.dot(up); // + = turning right
-    const target = clamp((speed * Math.tan(this.steerAngle)) / (C.wheelbase * (1 + 0.0022 * speed * speed)), -(gripAvg * g) / Math.max(4, absSpeed), (gripAvg * g) / Math.max(4, absSpeed));
+    const target = clamp((speed * Math.tan(this.steerAngle)) / (this.chassis.wheelbase * (1 + 0.0022 * speed * speed)), -(gripAvg * g) / Math.max(4, absSpeed), (gripAvg * g) / Math.max(4, absSpeed));
     const yawErr = yawRate - target;
     this.escActive = absSpeed > 6 && Math.abs(yawErr) > 0.1;
     let escWheel = -1, escForce = 0;
@@ -210,7 +212,7 @@ export class Vehicle {
     }
 
     // --- Suspension
-    const k = (m / 4) * (2 * Math.PI * SUSPENSION.frequency) ** 2 * (g / 9.81);
+    const k = (m / 4) * (2 * Math.PI * this.chassis.rideFrequency) ** 2 * (g / 9.81);
     const stat = this.staticDeflection(g, k);
     const cd = 2 * SUSPENSION.damping * Math.sqrt((k * m) / 4);
     for (const wh of w) {
@@ -255,9 +257,9 @@ export class Vehicle {
       const target = wh.front ? this.steerAngle : 0;
       // Slight Ackermann
       wh.steer = wh.front ? target * (1 + (wh.left ? -1 : 1) * 0.12 * target) : 0;
-      const Iw = C.wheelInertia + (MOTOR.rotorInertia * MOTOR.gear ** 2) / 4;
+      const Iw = this.chassis.wheelInertia + this.powertrain.reflectedInertia / 4;
       const drive = axleTorque[wh.front ? 0 : 1]! / 2;
-      const share = wh.front ? C.frictionFrontShare : 1 - C.frictionFrontShare;
+      const share = wh.front ? this.chassis.frictionFrontShare : 1 - this.chassis.frictionFrontShare;
       let brakeF = (out.frictionForce * share) / 2;
       brakeF *= wh.abs;
       if (wi === escWheel) brakeF += escForce;
@@ -279,7 +281,7 @@ export class Vehicle {
       t3.copy(wh.contactPoint).sub(this.position);
       t4.copy(this.angular).cross(t3).add(v);
       const vl = t4.dot(t1), vs = t4.dot(t2);
-      const mu = gs.grip * env.gripScale * clamp(1.08 - 0.02 * (wh.load / ((m * g) / 4)) * 4, 0.9, 1.06);
+      const mu = gs.grip * env.gripScale * this.chassis.grip * clamp(1.08 - 0.02 * (wh.load / ((m * g) / 4)) * 4, 0.9, 1.06);
       const kPeak = 0.085 * gs.peak, aPeak = 0.115 * gs.peak;
       const ref = Math.max(Math.abs(vl), 2.5);
       const Fmax = mu * wh.load;
@@ -291,7 +293,7 @@ export class Vehicle {
         const f = (Fmax * slipCurve(rho)) / rho;
         return [f * sx, f * sy, rho] as const;
       };
-      const roll = (C.crr + gs.crr) * wh.load * R * clamp(wh.omega * 4, -1, 1);
+      const roll = (this.chassis.crr + gs.crr) * wh.load * R * clamp(wh.omega * 4, -1, 1);
       // Implicit wheel spin: tyre stiffness is far faster than the time step at low speed.
       const [fx0] = fxAt(wh.omega);
       const h = 0.05 + Math.abs(wh.omega) * 1e-3;
@@ -346,7 +348,7 @@ export class Vehicle {
     this.q.copy(this.orientation).invert();
     t3.copy(torque).applyQuaternion(this.q);
     t4.copy(this.angular).applyQuaternion(this.q);
-    const I = C.inertia;
+    const I = this.chassis.inertia;
     // Euler's equations in body space (x pitch, y yaw, z roll)
     t4.set(
       t4.x + ((t3.x + (I.yaw - I.roll) * t4.y * t4.z) / I.pitch) * dt,
