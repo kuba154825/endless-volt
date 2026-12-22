@@ -32,11 +32,11 @@ export class Fall {
           vec3 c=(uCar*vec4(wp,1.)).xyz; if(abs(c.x)<1.02&&c.y>-.1&&c.y<1.36&&c.z>-2.45&&c.z<2.5) a=0.; if(a>0.&&inTunnel(wp)>.5) a=0.;
           vec3 V=normalize(cameraPosition-wp); float d=length(r);
           #if KIND==0
-            vec3 ax=uVel; float len=length(ax); ax/=max(len,.01); vec3 s=normalize(cross(ax,V)); float w=(.0016+.0011*aS.x)*uSize*(1.+d*.10); vec3 p=wp+s*position.x*w-ax*(position.y-.5)*clamp(len*.016,.02*uSize,.95); a*=.30*smoothstep(.35,1.4,d)*(1.-smoothstep(uBox.x*.32,uBox.x*.5,d));
+            vec3 ax=uVel; float len=length(ax); ax/=max(len,.01); vec3 s=normalize(cross(ax,V)); float w=(.0022+.0016*aS.x)*uSize*(1.+d*.12); vec3 p=wp+s*position.x*w-ax*(position.y-.5)*clamp(len*.016,.02*uSize,.95); a*=.46*smoothstep(.35,1.4,d)*(1.-smoothstep(uBox.x*.32,uBox.x*.5,d));
           #else
             vec3 s=normalize(cross(vec3(0.,1.,0.),V)),u=cross(V,s); float w=.012;
             #if KIND==1
-              w=(.0075+.011*aS.x*aS.x)*(1.+d*.05); vec3 st=uVel*.010; vec3 p=wp+(s*position.x+u*(position.y*2.-1.))*w+st*(position.y-.5); a*=.92;
+              w=(.009+.013*aS.x*aS.x)*(1.+d*.06); vec3 st=uVel*.010; vec3 p=wp+(s*position.x+u*(position.y*2.-1.))*w+st*(position.y-.5); a*=.92;
             #elif KIND==2
               float t=uTime*2.4*(aS.x+.4)+aS.w*40.; vec3 n1=vec3(cos(t),sin(t*.7),sin(t)); w=.035+.03*aS.y; vec3 p=wp+(n1*position.x+normalize(cross(n1,vec3(.2,1.,.3)))*(position.y*2.-1.)*1.2)*w;
             #elif KIND==3

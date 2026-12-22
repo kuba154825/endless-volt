@@ -46,9 +46,12 @@ export class CarModel {
   readonly ambient = new THREE.Color('#ff9a4a');
 
   constructor() {
+    // soft occlusion under the car: shadow maps alone leave it floating on overcast days
+    const cs = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 5.5).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, vertexShader: 'varying vec2 q;void main(){q=position.xz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying vec2 q;void main(){vec2 d=abs(q)-vec2(.66,2.0);float r=length(max(d,0.))+min(max(d.x,d.y),0.);float a=smoothstep(.52,-.30,r);gl_FragColor=vec4(0.,0.,0.,a*a*.86);}' }));
+    cs.position.y = 0.022; cs.renderOrder = 1; this.root.add(cs);
     for (const s of [-1, 1]) {
-      const l = new THREE.SpotLight(0xfff1de, 0, 190, 0.52, 0.65, 1.35);
-      l.position.set(s * 0.68, 0.62, -2.05); l.target.position.set(s * 2.0, -0.6, -36);
+      const l = new THREE.SpotLight(0xfff1de, 0, 210, 0.60, 0.25, 1.15); l.map = beam; l.shadow.mapSize.set(8, 8);
+      l.position.set(s * 0.68, 0.62, -2.05); l.target.position.set(s * 1.6, 0.35, -36);
       this.spots.push(l); this.root.add(l, l.target);
     }
   }
@@ -162,7 +165,7 @@ export class CarModel {
     const L = s.lights;
     this.emit('led_drl', 5 + 9 * L); this.emit('led_white', 26 * L); this.emit('led_red', 1.2 + 4.5 * L); this.emit('led_brake', s.braking ? 26 : 0.35 * L); this.emit('led_reverse', s.reverse ? 8 : 0);
     this.emit('led_amber', s.indicator !== 0 && s.time % 0.8 < 0.4 ? 14 : 0); this.emit('ambient_light', 0.06 + 0.42 * U.uNight.value);
-    for (const l of this.spots) l.intensity = L * 420;
+    for (const l of this.spots) l.intensity = L * 330;
     this.dirt.value = s.dirt; this.carSnow.value = s.snow;
     const gl = this.screenGain; this.screens.driver.color.setScalar(gl); this.screens.center.color.setScalar(gl);
     U.uCar.value.copy(this.root.matrixWorld).invert();
@@ -175,4 +178,14 @@ export class CarModel {
   }
   setPaint(c: string): void { this.paint.value.set(c); }
 }
+/** Low-beam pattern: sharp cut-off, brightest just below it, dim in front of the bumper. */
+const beam = (() => {
+  const n = 128, d = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const u = (x / (n - 1)) * 2 - 1, v = (y / (n - 1)) * 2 - 1, below = -(v - 0.015 - Math.max(0, u) * 0.05);
+    const cut = Math.min(1, Math.max(0, below / 0.035 + 0.5)), fall = Math.exp(-Math.max(0, below) * 7.5), wide = Math.exp(-u * u * (3 + 5 * fall)), i = 255 * Math.min(1, cut * (0.96 * fall + 0.035) * wide + 0.012 * Math.exp(-u * u * 5) * (1 - cut));
+    d.set([i, i, i, 255], (y * n + x) * 4);
+  }
+  const t = new THREE.DataTexture(d, n, n); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
+})();
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), NZ = new THREE.Vector3(0, 0, -1);

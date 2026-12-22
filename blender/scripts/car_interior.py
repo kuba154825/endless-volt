@@ -28,7 +28,7 @@ def imats():
 
 class Stitch:
     def __init__(self): self.V = []; self.F = []
-    def along(self, pts, n=None, gap=.0085, length=.0056, w=.0011, up=None):
+    def along(self, pts, n=None, gap=.0112, length=.0066, w=.0011, up=None):
         P = catmull(pts, n or max(8, len(pts) * 8)); acc = 0; nxt = gap / 2
         for a, b in zip(P, P[1:]):
             L = (b - a).length
@@ -109,7 +109,7 @@ def build_interior(X, P):
         S.append(subd_box("rb1", (.10, .15, .50), (s * .57, -1.235, .65), M["tan"], (-.40, 0, 0), None, 2)); S.append(subd_box("rb2", (.12, .44, .16), (s * .595, -.98, .425), M["tan"], (.18, 0, 0), None, 2))
         S.append(subd_box("rside", (.10, .80, .50), (s * .765, -1.06, .60), M["leather"], (0, s * .10, s * -.05), None, 2))
     S.append(box("rtunnel", (.14, .60, .22), (0, -.98, .40), m=M["leather"], bev=.03)); S.append(box("rmid", (.11, .13, .50), (0, -1.26, .64), (-.40, 0, 0), M["leather"], .03))
-    S.append(grid_loft("shelf", [[Vector((x, y, z + .02 * (1 - (x / .7) ** 2))) for x in (-.72, -.5, -.2, .2, .5, .72)] for y, z in ((-1.33, .875), (-1.45, .885), (-1.75, .875), (-2.08, .855))], M["weave"])); recalc(S[-1]); S[-1].data.materials[0].use_backface_culling = False
+    S.append(grid_loft("shelf", [[Vector((x, y, z + .02 * (1 - (x / .7) ** 2))) for x in (-.72, -.5, -.2, .2, .5, .72)] for y, z in ((-1.33, .875), (-1.45, .885), (-1.75, .875), (-2.08, .855))], M["carpet"])); recalc(S[-1]); S[-1].data.materials[0].use_backface_culling = False
     S.append(box("bulk", (1.46, .03, .66), (0, -1.40, .54), (-.12, 0, 0), M["carpet"], .01))
 
     # --- dashboard: one continuous wrap from door to door
@@ -139,10 +139,10 @@ def build_interior(X, P):
     for x in (-.655, -.245, .245, .655): S.append(box("vk", (.012, .018, .010), (x, .530 + cy(x), .7385), m=M["satin"], bev=.002))
     # driver display with a slim hood
     drv = []
-    c = Vector((DX, .500, .852)); tilt = -.16
+    c = Vector((DX, .505, .874)); tilt = -.16
     frame = box("bin", (.335, .022, .128), (0, .0125, 0), m=M["piano"], bev=.008, seg=3); hood_ = grid_loft("hoodb", [[Vector((x * w, y, z - .010 * x * x)) for x in [i / 8 - 1 for i in range(17)]] for y, z, w in ((.10, .058, .165), (.02, .073, .180), (-.040, .076, .184), (-.043, .072, .183), (.012, .066, .178))], M["leather"])
     recalc(hood_); hood_.data.materials[0].use_backface_culling = False
-    leg = box("leg", (.13, .05, .06), (0, .035, -.075), m=M["soft"], bev=.01)
+    leg = box("leg", (.13, .05, .085), (0, .035, -.088), m=M["soft"], bev=.01)
     scr = obj_from("screen_driver", [(-.158, 0, -.055), (.158, 0, -.055), (.158, 0, .055), (-.158, 0, .055)], [(0, 1, 2, 3)], M["screen_driver"], False, [(0, 0), (1, 0), (1, 1), (0, 1)])
     T = Matrix.Translation(c) @ Matrix.Rotation(tilt, 4, "X")
     for o in (frame, hood_, leg, scr): o.data.transform(T)
@@ -174,14 +174,14 @@ def build_interior(X, P):
     S.append(tube("ambc", [Vector((s_ * .1195, y, .400)) for s_, y in ((-1, .50), (-1, .2), (-1, -.05))], .0022, M["ambient"], 6)); S.append(tube("ambc", [Vector((.1195, y, .400)) for y in (.50, .2, -.05)], .0022, M["ambient"], 6))
 
     # --- steering column, wheel, stalks, pedals
-    hubp = Vector((DX, .285, .715)); ct = .40
+    hubp = Vector((DX, .285, .690)); ct = .40
     colR = Matrix.Translation(hubp) @ Matrix.Rotation(-ct, 4, "X")  # local -Y looks at the driver
     c1 = cyl("col", .038, .24, (0, .165, 0), "Y", M["soft"], 28, .008); c2 = box("colb", (.105, .17, .085), (0, .145, -.012), m=M["soft"], bev=.022, seg=3)
     for o in (c1, c2): o.data.transform(colR); S.append(o)
     for s, nm in ((-1, "stalk_L"), (1, "stalk_R")):
         a = [cyl("s", .0075, .115, (s * .060, 0, 0), "X", M["soft"], 14, .002), cyl("t", .0100, .036, (s * .122, 0, 0), "X", M["satin"], 16, .003), cyl("e", .0095, .008, (s * .143, 0, 0), "X", M["piano"], 16, .002)]
         o = join(a, nm); o.matrix_world = colR @ Matrix.Translation((s * .045, .075, .012)) @ Matrix.Rotation(s * -.12, 4, "Y"); N[nm] = o
-    w = []; R = .183
+    w = []; R = .178
     ring = []
     for i in range(72):
         a = i / 72 * 2 * math.pi; r = R; x, z = math.cos(a) * r, math.sin(a) * r

@@ -1,5 +1,5 @@
 // Compress raw Blender exports: Meshopt geometry (KHR_mesh_quantization + EXT_meshopt_compression) and KTX2/Basis textures.
-import { NodeIO } from '@gltf-transform/core';
+import { NodeIO, PropertyType } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, KHRTextureBasisu } from '@gltf-transform/extensions';
 import { dedup, prune, reorder, quantize, weld, listTextureSlots } from '@gltf-transform/functions';
 import { MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
@@ -21,7 +21,7 @@ if (!only.length || only.includes('foliage')) {
 for (const f of readdirSync('.tmp/raw').filter(f => f.endsWith('.glb') && (!only.length || only.some(o => f.startsWith(o))))) {
   const doc = await io.read(`.tmp/raw/${f}`);
   if (/_lod[12]/.test(f)) for (const t of doc.getRoot().listTextures()) t.dispose();
-  await doc.transform(dedup(), weld(), prune({ keepAttributes: !/_lod[12]/.test(f), keepExtras: true }));
+  await doc.transform(dedup({ propertyTypes: [PropertyType.ACCESSOR, PropertyType.TEXTURE, PropertyType.MESH] }), weld(), prune({ keepAttributes: !/_lod[12]/.test(f), keepExtras: true }));
   let ktx = false;
   for (const t of doc.getRoot().listTextures()) {
     const slots = listTextureSlots(t).join(), colour = /baseColor|emissive/.test(slots), normal = /normal/i.test(slots);
@@ -36,7 +36,7 @@ for (const f of readdirSync('.tmp/raw').filter(f => f.endsWith('.glb') && (!only
     t.setImage(data).setMimeType('image/ktx2'); ktx = true;
   }
   if (ktx) doc.createExtension(KHRTextureBasisu).setRequired(true);
-  await doc.transform(reorder({ encoder: MeshoptEncoder }), quantize({ quantizePosition: 16, quantizeNormal: 10, quantizeTexcoord: 14 }));
+  await doc.transform(reorder({ encoder: MeshoptEncoder }), quantize({ pattern: f.startsWith('car_lod0') ? /^(NORMAL|TANGENT|TEXCOORD|COLOR)/ : /.*/, quantizePosition: 16, quantizeNormal: 10, quantizeTexcoord: 14 }));
   const { EXTMeshoptCompression } = await import('@gltf-transform/extensions');
   doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
   await io.write(`public/assets/${f}`, doc);

@@ -8,7 +8,7 @@ const HALF = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer:
 
 const ATMO = /* glsl */ `
 uniform vec3 uRay, uMieCol, uSun, uMoonDir; uniform vec4 uAtm; // mie, g, amount, sun irradiance
-uniform vec3 uSunTint; uniform float uOver, uMoonE;
+uniform vec3 uSunTint; uniform float uOver, uMoonE, uDk, uMsk;
 const float RP=6360e3, RA=6440e3, HR=8000., HM=1300.;
 float sph(vec3 o, vec3 d, float r){ float b=dot(o,d), c=dot(o,o)-r*r, h=b*b-c; return h<0.?-1.:-b+sqrt(h); }
 vec3 ozone(){ return uAtm.z>0.&&uPlanet<.5 ? vec3(.65e-6,1.88e-6,.085e-6) : vec3(0.); }
@@ -33,7 +33,7 @@ vec3 scatter(vec3 dir, vec3 s, float E){
     R+=rho.x*T; M+=rho.y*T;
     MS+=(rho.x*bR+rho.y*bM)*Tv*smoothstep(-.16,.35,dot(normalize(p),s));
   }
-  return E*(R*bR*pr+M*bM*pm+MS*.052*mix(vec3(1.),uSunTint,.7));
+  return E*(R*bR*pr+M*bM*pm+MS*.052*uMsk*mix(vec3(1.),uSunTint,.7));
 }`;
 
 const LUT_FRAG = `varying vec2 vUv;${GLSL_COMMON}${ATMO}
@@ -46,7 +46,7 @@ void main(){
     c=scatter(d,uSun,uAtm.w)+scatter(d,uMoonDir,uMoonE)*vec3(.8,.9,1.1);
     // overcast deck: flat, brighter towards zenith
     float day=smoothstep(-.12,.35,uSun.y);
-    vec3 grey=(vec3(.62,.66,.72)*mix(vec3(1.),uMieCol,.8))*(.16+.84*day)*day*uAtm.w*.052*(.72+.45*max(d.y,0.));
+    vec3 grey=(vec3(.62,.66,.72)*mix(vec3(1.),uMieCol,.8))*(.16+.84*day)*day*uAtm.w*.052*(.72+.45*max(d.y,0.))*(1.-.52*uDk);
     float l=dot(c,vec3(.3,.5,.2));
     c=mix(c,mix(grey,vec3(l)*.55,.25)+c*.05,uOver);
     c+=vec3(.0011,.0016,.003)*(1.-day)*(.4+.6*uAtm.z);
@@ -58,13 +58,13 @@ const CLOUD_FRAG = `precision highp sampler3D; varying vec2 vUv;${GLSL_COMMON}
 uniform sampler3D uVol; uniform vec4 uCl; uniform vec3 uSunL,uAmb,uSunD; uniform vec2 uOff; uniform float uDense;
 float dens(vec3 p, bool fine){
   float h=(p.y-1300.)/1900.; if(h<0.||h>1.) return 0.;
-  vec2 q=p.xz*.00016+uOff;
+  vec2 q=p.xz*.000115+uOff;
   float cov=texture2D(uNoise,q*.31).r*.65+texture2D(uNoise,q*.93+.37).a*.35;
   float shape=smoothstep(0.,.12,h)*smoothstep(1.,.35,h);
-  float base=texture(uVol,vec3(q.x*2.1,h*.8,q.y*2.1)).r;
+  float base=texture(uVol,vec3(q.x*2.3,h*.8,q.y*2.3)).r;
   float d=(base*.75+cov*.9)*shape-(1.16-uCl.x*.98);
   if(d<=0.) return 0.;
-  if(fine) d-=(1.-texture(uVol,vec3(p.xz*.0011+uOff*3.,p.y*.0011)).g)*.17*(1.-uCl.x*.5);
+  if(fine) d-=(1.-texture(uVol,vec3(p.xz*.0011+uOff*3.,p.y*.0011)).g)*.12*(1.-uCl.x*.5);
   return clamp(d*3.4,0.,1.)*uDense;
 }
 void main(){
@@ -119,7 +119,7 @@ void main(){
   vec3 extra=vec3(0.);
   float bright=dot(c,vec3(.333));
   float starV=uStars*exp(-bright*90.);
-  if(uEnv<.5&&starV>.002&&d.y>-.05) extra+=stars(d)*starV*(uPlanet>1.5&&uPlanet<2.5?.16:.05);
+  if(uEnv<.5&&starV>.002&&d.y>-.05) extra+=stars(d)*starV*(uPlanet>1.5&&uPlanet<2.5?.55:.05);
   if(uEnv<.5){
     vec3 n;
     if(uPlanet<.5||uPlanet>3.5){
@@ -133,9 +133,9 @@ void main(){
       vec3 rn=normalize(vec3(.42,.32,.85)); float h=dot(d,rn)+.12; float w=.105; if(abs(h)<w&&d.y>-.05){ float u=(h+w)/(2.*w); float a=.35+.65*texture2D(uNoise,vec2(u*.9,.31)).r; a*=smoothstep(0.,.05,u)*smoothstep(1.,.93,u)*(1.-.85*smoothstep(.03,.0,abs(u-.62))); extra+=vec3(.62,.55,.78)*a*(.10+.32*max(uSunDir.y+.25,0.))*smoothstep(-.05,.12,d.y); }
     }
     if(uPlanet>1.5&&uPlanet<2.5){ // Earth above the Moon
-      vec3 ec=normalize(vec3(.30,.62,-.72)); vec4 b=ball(d,ec,.034,n);
+      vec3 ec=normalize(vec3(.34,.40,-.85)); vec4 b=ball(d,ec,.042,n);
       if(b.w>0.){ float land=smoothstep(.5,.56,fb(n*2.6+1.7)); float cl=smoothstep(.45,.72,fb(vec3(n.x*3.,n.y*6.,n.z*3.)+9.)); vec3 al=mix(vec3(.02,.07,.22),mix(vec3(.10,.18,.05),vec3(.35,.27,.14),fb(n*5.)),land); al=mix(al,vec3(.95),smoothstep(.82,.9,abs(n.y))); al=mix(al,vec3(1.),cl*.85); float lit=max(dot(n,uSunDir),0.); float rim=pow(1.-max(dot(n,-ec),0.),3.); extra=mix(extra,al*lit*5.5+vec3(.2,.45,1.)*rim*(lit+.03)*4.,b.w); }
-      else extra+=vec3(.15,.35,.9)*.10*exp(-max(0.,acos(clamp(dot(d,ec),-1.,1.))-.034)*320.);
+      else extra+=vec3(.15,.35,.9)*.10*exp(-max(0.,acos(clamp(dot(d,ec),-1.,1.))-.042)*320.);
     }
   }
   float mu=dot(d,uSunDir); float ang=acos(clamp(mu,-1.,1.));
@@ -192,7 +192,7 @@ export class Sky {
     U.uSky.value = this.lut.texture;
     const crt = () => new THREE.WebGLRenderTarget(width, width / 4, { ...HALF, wrapS: THREE.RepeatWrapping });
     this.clouds = [crt(), crt(), crt()];
-    this.lutMat = shader(LUT_FRAG, { ...U, uRay: { value: new THREE.Vector3() }, uMieCol: { value: new THREE.Vector3() }, uSun: { value: new THREE.Vector3() }, uMoonDir: { value: new THREE.Vector3() }, uAtm: { value: new THREE.Vector4() }, uSunTint: { value: new THREE.Color(1, 1, 1) }, uOver: { value: 0 }, uMoonE: { value: 0 } });
+    this.lutMat = shader(LUT_FRAG, { ...U, uRay: { value: new THREE.Vector3() }, uMieCol: { value: new THREE.Vector3() }, uSun: { value: new THREE.Vector3() }, uMoonDir: { value: new THREE.Vector3() }, uAtm: { value: new THREE.Vector4() }, uSunTint: { value: new THREE.Color(1, 1, 1) }, uOver: { value: 0 }, uMoonE: { value: 0 }, uDk: { value: 0 }, uMsk: { value: 1 } });
     this.cloudMat = shader(CLOUD_FRAG, { ...U, uVol: { value: makeCloudVolume() }, uCl: { value: new THREE.Vector4() }, uSunL: { value: new THREE.Color() }, uAmb: { value: new THREE.Color() }, uSunD: { value: new THREE.Vector3() }, uOff: { value: this.offset }, uDense: { value: 1 } });
     const mk = (env: number) => new THREE.ShaderMaterial({
       vertexShader: 'varying vec3 vDir;uniform float uRev;void main(){vDir=position;vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.);gl_Position=vec4(p.xy,uRev>.5?p.w*1e-7:p.w*.999999,p.w);}',
@@ -213,7 +213,7 @@ export class Sky {
     const u = this.lutMat.uniforms;
     u.uRay!.value.fromArray(p.rayleigh); u.uMieCol!.value.fromArray(p.mieColor);
     u.uAtm!.value.set(p.mie, p.mieG, p.atmosphere, p.sunIntensity);
-    u.uSunTint!.value.fromArray(p.sunColor);
+    u.uSunTint!.value.fromArray(p.sunColor); u.uMsk!.value = p.id === 'mars' ? 3.4 : p.id === 'titan' ? 1.5 : 1;
     for (const d of [this.dome, this.envDome]) { d.material.uniforms.uSunSize!.value = p.sunSize * 1.6; d.material.uniforms.uCloudOn!.value = p.atmosphere > 0 && p.id !== 'mars' ? 1 : p.id === 'mars' ? 1 : 0; }
     this.lutAge = 99; this.slice = 0;
   }
@@ -241,7 +241,7 @@ export class Sky {
 
     if (force || ++this.lutAge > 3) {
       this.lutAge = 0;
-      u.uSun!.value.copy(s.sunDir); u.uMoonDir!.value.copy(s.moonDir); u.uOver!.value = s.overcast; u.uMoonE!.value = moonE;
+      u.uSun!.value.copy(s.sunDir); u.uMoonDir!.value.copy(s.moonDir); u.uOver!.value = s.overcast; u.uDk!.value = Math.min(1, s.density / 1.4); u.uMoonE!.value = moonE;
       pass(r, this.lutMat, this.lut);
     }
     // clouds: one vertical slice per frame, cross-faded between finished maps

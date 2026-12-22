@@ -182,7 +182,7 @@ HEAD = lambda s: [(s * x, z) for x, z in rounded([(.405, .530), (.420, .556), (.
 TAIL = rounded(sym([(0, .797), (.62, .795), (1.02, .770), (1.02, .728), (.62, .757), (0, .759)]), [0, .2, 0, 0, .2, 0, .2, 0, 0, .2], 4)
 INTAKE = rounded(sym([(0, .322), (.56, .318), (.66, .272), (.58, .188), (0, .180)]), [0, .03, .03, .03, 0, .03, .03, .03], 4)
 VENT = lambda s: [(s * x, z) for x, z in rounded([(.735, .200), (.725, .400), (.752, .425), (.800, .420), (.800, .215)], .014)]
-DIFF = rounded(sym([(0, .430), (.52, .425), (.66, .360), (.60, .200), (0, .200)]), [0, .04, .03, .03, 0, .03, .03, .04], 4)
+DIFF = rounded(sym([(0, .445), (.54, .440), (.68, .390), (.62, .200), (0, .200)]), [0, .04, .03, .03, 0, .03, .03, .04], 4)
 PLATE = rounded([(-.265, .500), (.265, .500), (.265, .625), (-.265, .625)], .015)
 PORT = rounded([(-1.855, .630), (-1.745, .630), (-1.745, .740), (-1.855, .740)], .03)
 HANDLE = rounded([(-.590, .640), (-.370, .640), (-.370, .668), (-.590, .668)], .012)
@@ -253,7 +253,10 @@ def build_exterior(M, q=1.):
         seals.append(r)
         cut(roof, poly, ax, a, b)
     # keep only what is above the shoulder
-    top.drop_inner(roof, .024); top.fix(roof); P["roof"] = roof; P["seals"] = seals
+    bm = bmesh.new(); bm.from_mesh(roof.data)  # only the part above the headliner can never be seen
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z < -.72 and abs(f.calc_center_median().x) < .50 and -1.10 < f.calc_center_median().y < .06 and top.normal(f.calc_center_median())[1] > .018], context="FACES"); bm.to_mesh(roof.data); bm.free()
+    top.fix(roof)  # the inside skin stays: it is visible from the cabin around the pillars
+    P["roof"] = roof; P["seals"] = seals
     pil = rounded([(-.575, .855), (-.575, 1.205), (-.665, 1.205), (-.665, .858)], .004)
     for s in (1, -1):  # gloss B pillar
         r = dup(top.solid, "bp"); r.data.materials.append(M["black"]); cut(r, pil, "X", *((.3, 1.2) if s > 0 else (-1.2, -.3)), "INTERSECT"); top.outer_only(r); top.fix(r)
@@ -308,12 +311,12 @@ def build_exterior(M, q=1.):
     P["brake"] = [tube("brk", [rin(s * (.50 + .40 * t / 8), .768 - .013 * t / 8, .014) for t in range(9)], .0055, M["led_brake"], 8) for s in (1, -1)]
     P["brake"].append(box("brk3", (.30, .006, .008), (0, -1.250, 1.140), (.45, 0, 0), M["led_brake"], .002))
     P["amber"] += [tube("amb", [rin(s * (.905 + .05 * t / 4), .765 - .008 * t / 4, .016) for t in range(5)], .0045, M["led_amber"], 6) for s in (1, -1)]
-    P["reverse"] = [box("rev", (.09, .01, .010), (s * .46, -2.222, .392), m=M["led_reverse"], bev=.003) for s in (1, -1)]
+    P["reverse"] = [box("rev", (.09, .01, .010), (s * .46, -2.205, .412), m=M["led_reverse"], bev=.003) for s in (1, -1)]
     # diffuser, plate, underbody
-    ex.append(box("diff", (1.26, .03, .26), (0, -2.165, .320), (.35, 0, 0), M["black"], .006))
-    for i in range(-3, 4): ex.append(box("fin", (.007, .16, .070), (i * .165, -2.150 + .012 * abs(i), .262), (.42, 0, 0), M["black"], .003))
+    ex.append(box("diff", (1.22, .03, .24), (0, -2.130, .345), (.35, 0, 0), M["black"], .006))
+    for i in range(-3, 4): ex.append(box("fin", (.007, .15, .070), (i * .165, -2.120 + .012 * abs(i), .285), (.42, 0, 0), M["black"], .003))
     ex.append(box("plate_bay", (.55, .02, .14), (0, -2.335, .562), m=M["plastic"], bev=.004)); ex.append(box("plate", (.50, .006, .11), (0, -2.349, .562), m=mat("plate", (.75, .76, .74), 0, .45), bev=.003))
-    ex.append(box("floor", (1.62, 2.12, .03), (0, .02, .150), m=M["plastic"], bev=.01)); ex.append(box("floor_f", (1.16, 1.02, .03), (0, 1.52, .165), m=M["plastic"], bev=.01)); ex.append(box("floor_r", (1.16, 1.0, .03), (0, -1.50, .185), (-.05, 0, 0), M["plastic"], .01))
+    ex.append(box("floor", (1.62, 2.12, .03), (0, .02, .150), m=M["plastic"], bev=.01)); ex.append(box("floor_f", (1.16, 1.02, .03), (0, 1.52, .165), m=M["plastic"], bev=.01)); ex.append(box("floor_r", (1.16, 1.0, .03), (0, -1.46, .195), (-.10, 0, 0), M["plastic"], .01))
     # wheel arch liners
     for y in (FRONT_AXLE, REAR_AXLE):
         for s in (1, -1):

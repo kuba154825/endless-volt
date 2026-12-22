@@ -372,7 +372,7 @@ export class Props {
       vertPars: 'attribute vec4 iA,_col,_fx; uniform vec4 uGr; varying vec4 vG; varying vec3 vT;',
       vertNormal: 'objectNormal=normalize(objectNormal*vec3(1.,1.6,1.));',
       vert: `{ float sc=fract(iA.w)*1.3+.12, ro=floor(iA.w)/255.*6.2832; vec3 wp=(modelMatrix*vec4(iA.xyz,1.)).xyz; float d=distance(wp,uEye); float k=1.-smoothstep(uGr.x-uGr.y,uGr.x,d+8.*fract(iA.w*7.7));
-        float c=cos(ro),s=sin(ro); vec3 q=position; q.xz=mat2(c,-s,s,c)*q.xz; q*=sc*k*vec3(1.5,1.12*(1.-.45*uSnow),1.5); float ph=dot(wp.xz+uOrg,vec2(.16,.11));
+        float c=cos(ro),s=sin(ro); vec3 q=position; q.xz=mat2(c,-s,s,c)*q.xz; q*=sc*k*vec3(1.5,1.12*(1.-.62*uSnow),1.5)*mix(1.,step(.45,fract(iA.w*5.1)),step(.4,uSnow)); float ph=dot(wp.xz+uOrg,vec2(.16,.11));
         float g=uWind.z*(.5+.5*sin(uTime*1.7+ph)+.25*sin(uTime*5.3+ph*5.)); q.xz+=uWind.xy*_fx.g*_fx.g*g*.13; q.y-=_fx.g*_fx.g*g*.03;
         transformed=iA.xyz+q; vG=vec4(_fx.g,_col.r,fract(iA.w*3.3),d); vT=iA.xyz; }`,
       fragPars: `varying vec4 vG; varying vec3 vT; ${GROUND_GLSL}`,

@@ -5,7 +5,7 @@ import { GLSL_COMMON, patch, U } from './shared';
 
 export const PALETTES: Record<PlanetId, [string, string, string, string]> = {
   earth: ['#5c6b2a', '#4a5a24', '#7d766b', '#b9a583'],
-  mars: ['#a4532c', '#6e3a24', '#8d4a2d', '#c98254'],
+  mars: ['#a86a48', '#74503f', '#92614a', '#cf9a74'],
   moon: ['#6d6b68', '#4d4c4b', '#807e7a', '#8a8783'],
   titan: ['#8a5a26', '#4b3017', '#6d4a28', '#a9763a'],
   nyx: ['#1f4a4a', '#35285e', '#3b3a55', '#6a4d86'],
@@ -65,7 +65,7 @@ export function terrainMaterial(): THREE.MeshStandardMaterial {
       float rk=smoothstep(.19,.36,slope+(n2.r-.5)*.16+(n1.a-.5)*.10+alp*.05);
       // layered rock, projected from the side on cliffs
       vec2 Q=abs(N0.x)>abs(N0.z)?vLoc.zy:vLoc.xy; float yy=vEvPos.y;
-      vec4 r1=texture2D(uNoise,Q/vec2(64.,32.)), r2=texture2D(uNoise,Q/vec2(16.,16.));
+      float sd=smoothstep(.30,.55,slope); vec4 r1=mix(texture2D(uNoise,P/64.),texture2D(uNoise,Q/vec2(64.,32.)),sd), r2=mix(texture2D(uNoise,P/16.),texture2D(uNoise,Q/16.),sd);
       vec3 rock; 
       if(uPlanet<.5){
         rock=mix(vec3(.175,.165,.150),vec3(.285,.27,.245),r1.r)*(.62+.76*r2.r);
@@ -87,7 +87,7 @@ export function terrainMaterial(): THREE.MeshStandardMaterial {
       // shores
       tWet=smoothstep(.12,.72,vMask2.x+(n2.r-.5)*.25);
       vec3 shore=uPlanet<.5?vec3(.21,.185,.14):uPal[3]*.7; c=mix(c,shore*(.6+.7*n3.g),smoothstep(.25,.6,vMask2.x)); c*=1.-.5*tWet;
-      if(uPlanet>3.5){ float vein=smoothstep(.045,.0,abs(n1.r-.5))*(1.-rk); c=mix(c,vec3(.02,.05,.06),vein*.5); }
+      if(uPlanet>3.5){ float vein=smoothstep(.022,.0,abs(n1.r-.5))*(1.-rk); c=mix(c,vec3(.02,.05,.06),vein*.5); }
       tRock=rk;
       float hi=smoothstep(300.,430.,yy+nL.r*160.)*alp;
       float sAmt=clamp(uSnow+hi,0.,1.);
@@ -100,7 +100,7 @@ export function terrainMaterial(): THREE.MeshStandardMaterial {
     rough: 'roughnessFactor=mix(mix(.96,.62,uWet*.5),.22,tWet*.8); if(tSnow>.5) roughnessFactor=.72;',
     normal: /* glsl */ `
       { vec3 w=inverseTransformDirection(normal,viewMatrix); w=normalize(w+vec3(tBump.x,0.,tBump.y)*.9); normal=normalize((viewMatrix*vec4(w,0.)).xyz); }`,
-    emissive: `if(uPlanet>3.5){ float v=smoothstep(.03,.0,abs(texture2D(uNoise,vLoc.xz/128.).r-.5)); float v2=smoothstep(.09,.0,texture2D(uNoise,vLoc.xz/16.).g); totalEmissiveRadiance+=(vec3(.05,.75,.62)*v+vec3(.55,.15,.9)*v2*.5)*uNight*.32*(1.-tRock); }`,
+    emissive: `if(uPlanet>3.5){ float nv=texture2D(uNoise,vLoc.xz/128.).r-.5; float v=smoothstep(.016,.0,abs(nv))*(.55+.45*sin(uTime*.5+vLoc.x*.06+vLoc.z*.05))+.18*smoothstep(.05,.0,abs(nv)); float v2=smoothstep(.07,.0,texture2D(uNoise,vLoc.xz/16.).g); totalEmissiveRadiance+=(vec3(.04,.62,.55)*v+vec3(.55,.15,.9)*v2*.6)*uNight*.13*(1.-tRock); }`,
   });
 }
 
@@ -185,8 +185,8 @@ export function tunnelMaterial(): THREE.MeshStandardMaterial {
     emissive: `
       float u=vR.x; float on=smoothstep(.10,.06,abs(u-6.1))+smoothstep(.10,.06,abs(u-14.7)); float seg=step(.16,fract(vR.y/4.));
       vec3 lc=uPlanet>3.5?vec3(.35,1.,.9):vec3(1.,.86,.66);
-      totalEmissiveRadiance+=lc*on*seg*5.5;
-      float pool=.55+.45*cos((fract(vR.y/4.)-.58)*6.2832); totalEmissiveRadiance+=diffuseColor.rgb*lc*(.55+.75*exp(-pow((u-6.1)/2.6,2.))+.75*exp(-pow((u-14.7)/2.6,2.)))*(.82+.18*pool)*.62;`,
+      totalEmissiveRadiance+=lc*on*seg*3.4;
+      float pool=.55+.45*cos((fract(vR.y/4.)-.58)*6.2832); totalEmissiveRadiance+=diffuseColor.rgb*lc*(.55+.75*exp(-pow((u-6.1)/2.6,2.))+.75*exp(-pow((u-14.7)/2.6,2.)))*(.82+.18*pool)*.27;`,
   });
 }
 

@@ -43,9 +43,9 @@ export class Windshield {
         vec2 q=vUv*asp; vec4 c=texture2D(t,vUv);
         // static beads evaporate slowly, runs drain, film dries
         float flow=(.05+speed*.0009)*dt; vec4 up=texture2D(t,vUv+vec2(0.,(speed>22.?-1.:1.)*flow*.35));
-        c.g=mix(c.g,up.g,.5)*exp(-dt*.9); c.r*=exp(-dt*(.020+speed*.0012)); c.b*=exp(-dt*(.55+speed*.012));
+        c.g=mix(c.g,up.g,.5)*exp(-dt*.9); c.r*=exp(-dt*(.10+speed*.004)); c.b*=exp(-dt*(.55+speed*.012));
         // new small beads
-        if(rain>0.){ for(int k=0;k<2;k++){ float s=k==0?88.:150.; vec2 g=floor(q*s+float(k)*7.3),f=fract(q*s+float(k)*7.3)-.5; float n=h12(g+seed*13.7+float(k)*31.); float p=rain*dt*(k==0?.55:.95); if(n<p){ vec2 o=(vec2(h12(g+seed),h12(g+seed+5.))-.5)*.5; float rad=.16+.24*h12(g+2.7+seed); float d=length((f-o)*vec2(1.,.86)); c.r=max(c.r,smoothstep(rad,rad*.35,d)*(.35+.65*rad*2.4)); } } }
+        if(rain>0.){ for(int k=0;k<2;k++){ float s=k==0?70.:125.; vec2 g=floor(q*s+float(k)*7.3),f=fract(q*s+float(k)*7.3)-.5; float n=h12(g+seed*13.7+float(k)*31.); float p=rain*dt*(k==0?.20:.30); if(n<p){ vec2 o=(vec2(h12(g+seed),h12(g+seed+5.))-.5)*.5; float rad=.16+.24*h12(g+2.7+seed); float d=length((f-o)*vec2(1.,.86)); c.r=max(c.r,smoothstep(rad,rad*.35,d)*(.35+.65*rad*2.4)); } } }
         if(snow>0.){ for(int k=0;k<2;k++){ float s=k==0?46.:80.; vec2 g=floor(q*s+float(k)*3.1),f=fract(q*s+float(k)*3.1)-.5; float n=h12(g+seed*7.7+float(k)*11.); if(n<snow*dt*.9){ float rad=.30+.3*h12(g+seed); float d=length(f-(vec2(h12(g+1.),h12(g+2.))-.5)*.4); c.a=min(1.,c.a+smoothstep(rad,rad*.3,d)*.55); } } }
         float melt=dt*(.012+warm*.05); float m=min(c.a,melt); c.a-=m; c.r=min(1.,c.r+m*.6*step(h12(floor(q*90.)),.35));
         for(int k=0;k<2;k++){
