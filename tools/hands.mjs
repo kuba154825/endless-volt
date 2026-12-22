@@ -1,0 +1,9 @@
+// Close-ups of the driver's hands at set steering wheel angles (radians, + = right): node tools/hands.mjs out.png 0 0.8 -0.8
+import { launch, serve } from './browser.mjs'; import { execFileSync } from 'node:child_process';
+const [out, ...angles] = process.argv.slice(2), s = await serve(+(process.env.PORT ?? 5251)), { browser, page } = await launch({ width: 900, height: 560 }); let bad = 0;
+page.on('console', m => { if (['error', 'warning'].includes(m.type())) { bad++; console.log(m.text().slice(0, 500)); } }); page.on('pageerror', e => { bad++; console.log(e.stack.slice(0, 600)); });
+await page.goto(`${s.url}?seed=11&quality=high&biome=forest`); await page.waitForFunction(() => window.volt?.state.started, null, { timeout: 60000 });
+await page.evaluate(d => { document.getElementById('ui').style.display = 'none'; volt.settings.dynamicResolution = false; volt.setup({ camera: 0, s: 620, hour: 11, season: 'summer', weather: 'clear' }); window.W = 0; window.H = 0; const u = volt.car.update.bind(volt.car); volt.car.update = (v, c, ...r) => { window.H += Math.sign(W - H) * Math.min(Math.abs(W - H), c.dt * 3); u(v, { ...c, steer: window.H / 13 }, ...r); }; volt.settings.fov = d < -0.1 ? 50 : 62; const a = volt.cams.update.bind(volt.cams); volt.cams.update = (...x) => { volt.cams.pitch = d; volt.cams.idle = 0; a(...x); }; }, +(process.env.PITCH ?? -0.34));
+await page.waitForFunction(() => volt.state.started); await page.waitForTimeout(1200); const files = [];
+for (const a of angles) { await page.evaluate(w => { window.W = w; }, +a); await page.waitForFunction(w => Math.abs(window.H - w) < 0.01, +a); await page.waitForTimeout(+(process.env.WAIT ?? 120)); const f = `.tmp/h_${files.length}.png`; await page.screenshot({ path: f }); files.push(f); }
+execFileSync('sh', ['tools/sheet.sh', out, '2', '800', ...files]); console.log('problems', bad); await browser.close(); await s.close(); process.exit(0);

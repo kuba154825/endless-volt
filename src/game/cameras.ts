@@ -35,7 +35,7 @@ export class Cameras {
         this.head.x = damp(this.head.x, THREE.MathUtils.clamp(-accLat * 0.0022, -0.02, 0.02), 5, dt); this.head.z = damp(this.head.z, THREE.MathUtils.clamp(accLong * 0.0028, -0.022, 0.022), 5, dt);
         this.head.y = damp(this.head.y, (Math.sin(this.t * 23) + Math.sin(this.t * 31.7)) * 0.0006 * (calm + rough * 60 * Math.min(1, calm * 3)), 30, dt);
         this.pos.copy(EYE).add(this.head); if (Math.abs(this.yaw) > 1.2) this.pos.x += Math.sign(this.yaw) * -0.04; this.pos.applyQuaternion(carQ).add(carPos);
-        this.quat.copy(carQ).multiply(Q1.setFromEuler(this.e.set(this.pitch - 0.045, this.yaw - accLat * 0.0012, -accLat * 0.0010)));
+        this.quat.copy(carQ).multiply(Q1.setFromEuler(this.e.set(this.pitch - 0.115, this.yaw - accLat * 0.0012, -accLat * 0.0010)));
         this.fov = baseFov; break;
       }
       case 2: {

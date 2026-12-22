@@ -89,7 +89,7 @@ export class Game {
   }
   private shadowSetup(): void {
     const q = PRESETS[this.settings.quality];
-    this.suns.forEach((l, i) => { const sh = l.shadow, R = q.cascades[i]!; l.castShadow = true; sh.mapSize.set(q.shadow, q.shadow); sh.map?.dispose(); sh.map = null; sh.autoUpdate = false; sh.needsUpdate = true; sh.bias = [-0.00012, -0.0003, -0.0009][i]!; sh.normalBias = [0.012, 0.05, 0.22][i]!; sh.radius = [2.4, 1.6, 1.2][i]!; Object.assign(sh.camera, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 760 }); sh.camera.updateProjectionMatrix(); });
+    this.suns.forEach((l, i) => { const sh = l.shadow, R = q.cascades[i]!; l.castShadow = true; sh.mapSize.set(q.shadow, q.shadow); sh.map?.dispose(); sh.map = null; sh.autoUpdate = false; sh.needsUpdate = true; sh.bias = [-0.0004, -0.0004, -0.0009][i]!; sh.normalBias = [0.012, 0.05, 0.22][i]!; sh.radius = [2.4, 1.6, 1.2][i]!; Object.assign(sh.camera, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 760 }); sh.camera.updateProjectionMatrix(); });
   }
   private params(): WorldParams { const s = this.settings; return { seed: s.seed, planet: s.planet, biome: s.biome, roadWidth: s.roadWidth, curviness: s.curviness, hilliness: s.hilliness, density: s.density }; }
 
@@ -119,7 +119,7 @@ export class Game {
     const r = this.renderer, base = import.meta.env.BASE_URL, ktx = new KTX2Loader().setTranscoderPath(`${base}basis/`).setWorkerLimit(2).detectSupport(r), g = new GLTFLoader().setKTX2Loader(ktx).setMeshoptDecoder(MeshoptDecoder);
     const props = Promise.all([ktx.loadAsync(`${base}assets/foliage.ktx2`), g.loadAsync(`${base}assets/scenery.glb`)]).then(([f, s]) => { f.colorSpace = THREE.SRGBColorSpace; f.anisotropy = 4; this.props.load(s.scene, f, r); });
     const ground = (async () => { const names = ['forest', 'moss', 'meadow', 'rock', 'asphalt', 'dirt']; for (const [k, u] of [['c', U.uGC], ['n', U.uGN]] as const) u.value = stack(await Promise.all(names.map(n => ktx.loadAsync(`${base}assets/ground/${n}_${k}.ktx2`))), k === 'c'); })();
-    const car = await g.loadAsync(`${base}assets/car_lod0.glb`); this.car.load(car.scene, r); this.mirrors();
+    const [car, driver] = await Promise.all(['car_lod0', 'driver'].map(n => g.loadAsync(`${base}assets/${n}.glb`))); this.car.load(car!.scene, r); this.car.loadDriver(driver!.scene); this.mirrors();
     await props; await ground; this.scene.environment = this.sky.bakeEnvironment(); await r.compileAsync(this.scene, this.camera).catch(() => undefined);
     this.ready = true;
     void Promise.all([g.loadAsync(`${base}assets/car_lod1.glb`), g.loadAsync(`${base}assets/car_lod2.glb`)]).then(l => { this.traffic.load(l.map(x => x.scene)); ktx.dispose(); });
@@ -294,7 +294,7 @@ export class Game {
     // --- car
     const wantLights = this.lightMode === 'on' || (this.lightMode === 'auto' && (day < 0.42 || under > 0.2 || n.fog > 0.4 || n.rain > 0.5 || n.snow > 0.5 || n.dust > 0.4)) ? 1 : 0; this.lights += clamp(wantLights - this.lights, -real * 3, real * 4);
     glassInside.value = inside ? 1 : 0; this.car.pose(this.pos, this.quat, w.origin); const pw = v.powertrain;
-    this.car.update(v, { steer: v.steerAngle, throttle: this.controls.throttle, brake: this.controls.brake, braking: this.controls.brake > 0.03 || (v.accelLong < -1.3 && this.controls.throttle < 0.02), reverse: this.reverse, lights: this.lights, indicator: 0, time: this.time, dt, dirt: P.id === 'moon' || P.id === 'mars' ? 0.5 : 0.10 + 0.25 * c.snowCover, snow: clamp(1.1 - Math.abs(v.speed) / 26, 0.15, 1), power: pw.batteryPower }, n.rain, n.snow, P.airDensity / 1.225, P.gravity, c.climateHeat, under > 0.5);
+    this.car.update(v, { steer: v.steerAngle, throttle: this.controls.throttle, brake: this.controls.brake, braking: this.controls.brake > 0.03 || (v.accelLong < -1.3 && this.controls.throttle < 0.02), reverse: this.reverse, lights: this.lights, indicator: 0, inside, time: this.time, dt, dirt: P.id === 'moon' || P.id === 'mars' ? 0.5 : 0.10 + 0.25 * c.snowCover, snow: clamp(1.1 - Math.abs(v.speed) / 26, 0.15, 1), power: pw.batteryPower }, n.rain, n.snow, P.airDensity / 1.225, P.gravity, c.climateHeat, under > 0.5);
     // --- exposure: partial eye adaptation
     const sceneL = this.sky.sunColor.g * Math.max(0, c.sunDir.y) * vis + this.sky.ambient.g * 3.4 * (1 - 0.25 * n.over) + this.sky.moonColor.g * Math.max(0, c.moonDir.y) * 1.2 + 0.03 + c.snowCover * 0.9 * day * (0.5 + vis * 3), inTun = sceneL * (1 - under) + 1.1 * under; let ex = clamp(0.60 * (11 / inTun) ** 0.72, 0.40, 9); if (P.id === 'moon') ex = night > 0.5 ? 3 : 0.5; if (P.id === 'titan') ex *= 1.1; if (P.id === 'nyx') ex = Math.min(ex, 5.2); ex *= 1 - 0.30 * clamp(n.dens / 1.4, 0, 1) * day;
     if (this.post.hasMeter && this.started) { const key = 0.145 + 0.05 * c.snowCover + 0.025 * n.over - 0.045 * night, m = clamp(key / Math.max(this.post.metered, 1e-3), 0.12, 14); ex = clamp(ex ** 0.42 * m ** 0.58, 0.16, P.id === 'nyx' ? 5.2 : 9); }

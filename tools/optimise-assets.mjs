@@ -43,7 +43,7 @@ for (const f of readdirSync('.tmp/raw').filter(f => f.endsWith('.glb') && (!only
     t.setImage(data).setMimeType('image/ktx2'); ktx = true;
   }
   if (ktx) doc.createExtension(KHRTextureBasisu).setRequired(true);
-  await doc.transform(reorder({ encoder: MeshoptEncoder }), quantize({ pattern: f.startsWith('car_lod0') ? /^(NORMAL|TANGENT|TEXCOORD|COLOR)/ : /.*/, quantizePosition: 16, quantizeNormal: 10, quantizeTexcoord: 14 }));
+  await doc.transform(reorder({ encoder: MeshoptEncoder }), quantize({ pattern: /^(car_lod0|driver)/.test(f) ? /^(NORMAL|TANGENT|TEXCOORD|COLOR)/ : /.*/, quantizePosition: 16, quantizeNormal: 10, quantizeTexcoord: 14 }));
   const { EXTMeshoptCompression } = await import('@gltf-transform/extensions');
   doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
   await io.write(`public/assets/${f}`, doc);

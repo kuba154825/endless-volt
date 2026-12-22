@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import { VEHICLE } from '../config/vehicle';
 import type { Vehicle } from '../physics/vehicle';
+import { Driver } from './driver';
 import { patch, U, type PatchOptions } from './shared';
 import { Windshield, type WiperPose } from './windshield';
 
 export type LightMode = 'auto' | 'on' | 'off';
 export interface CarView {
   steer: number; throttle: number; brake: number; braking: boolean; reverse: boolean; lights: number; indicator: number;
-  time: number; dt: number; dirt: number; snow: number; power: number;
+  /** the camera sits in the cabin: show the driver's own hands */
+  inside: boolean; time: number; dt: number; dirt: number; snow: number; power: number;
 }
 const EXTERIOR = /^(body|door|mirror_[LR]|charge|hub|rim|tyre|wheel|disc|caliper|wiper|lamp)/;
 const v3 = (a: readonly number[]) => new THREE.Vector3(a[0], a[1], a[2]);
@@ -127,6 +129,14 @@ export class CarModel {
       this.wipers.push({ pivot: new THREE.Vector2(d.dot(this.Udir), d.dot(this.Vdir)), r0: x.r0 ?? 0.055, r1: (x.r0 ?? 0.055) + (x.len ?? 0.6), angle: 0.075, prev: 0.075 });
     }
   }
+  private driver: Driver | null = null;
+  /** Gloves and sleeves reuse the cabin's leather and cloth grain. */
+  loadDriver(root: THREE.Object3D): void {
+    const w = this.rest.get('steering_wheel'); if (!w) return; const grain = (n: string) => (this.mats.get(n + '#i') as THREE.MeshStandardMaterial | undefined)?.normalMap ?? null, src = new Map<string, THREE.MeshStandardMaterial>();
+    root.traverse(o => { if (o instanceof THREE.Mesh) { const m = o.material as THREE.MeshStandardMaterial; src.set(m.name, m); } });
+    this.driver = new Driver(root, w.p, w.q, name => { const m = src.get(name)!; m.normalMap = name.startsWith('glove') ? grain('leather_dark') : name.startsWith('sleeve') ? grain('headliner') : null; m.normalScale.setScalar(name.startsWith('glove') ? 0.55 : 0.8); return this.convert(m, false); });
+    this.driver.group.visible = false; this.root.add(this.driver.group);
+  }
   private emit(name: string, v: number): void { for (const s of ['#e', '#i']) { const m = this.mats.get(name + s) as THREE.MeshStandardMaterial | undefined; if (m) m.emissiveIntensity = v; } }
   private set(k: string, axis: THREE.Vector3, a: number): void {
     const n = this.nodes.get(k), r = this.rest.get(k); if (!n || !r) return;
@@ -161,7 +171,7 @@ export class CarModel {
       h.quaternion.copy(this.q.setFromAxisAngle(Y, -w.steer)).multiply(r.q);
       sp.quaternion.copy(this.spinQ.setFromAxisAngle(X, w.left ? w.angle : -w.angle));
     }
-    this.set('steering_wheel', NZ, s.steer * 13);
+    this.set('steering_wheel', NZ, s.steer * 13); if (this.driver) { this.driver.group.visible = s.inside; if (s.inside) this.driver.update(s.steer * 13, s.dt); }
     this.set('pedal_throttle', X, s.throttle * 0.26); this.set('pedal_brake', X, s.brake * 0.22);
     this.set('stalk_R', X, this.wiperMode === 'off' ? 0 : -0.12); this.set('stalk_L', NZ, s.indicator * 0.16);
     this.set('gear_selector', X, s.reverse ? -0.16 : 0.08);
