@@ -12,7 +12,7 @@ export class Traffic {
   private readonly cars: Car[] = []; private meshes: THREE.InstancedMesh[] = [];
   enabled = false;
   private readonly p = newRoadPoint(); private readonly m = new THREE.Matrix4(); private readonly q = new THREE.Quaternion(); private readonly e = new THREE.Euler(0, 0, 0, 'YXZ'); private readonly v = new THREE.Vector3(); private readonly one = new THREE.Vector3(1, 1, 1);
-  constructor() { for (let i = 0; i < 7; i++) this.cars.push({ s: 0, dir: i % 5 < 2 ? 1 : -1, v: 20, cruise: 18 + (i * 7) % 9, color: new THREE.Color(COLORS[i % COLORS.length]), on: false }); }
+  constructor() { for (let i = 0; i < 7; i++) this.cars.push({ s: 0, dir: i % 5 < 2 ? 1 : -1, v: 20, cruise: 22.5 + (i * 7) % 6, color: new THREE.Color(COLORS[i % COLORS.length]), on: false }); }
   load(lods: THREE.Object3D[]): void {
     const mat = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.25 }), {
       key: 'traffic', cover: true, vertPars: 'attribute float aKind; varying float vK;', vert: 'vK=aKind;', fragPars: 'varying float vK; uniform float uLamp;', uniforms: { uLamp: this.lamp },

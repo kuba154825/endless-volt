@@ -1,5 +1,7 @@
 import { Game } from './game/game';
 
+// read before the game rewrites the address into a shareable link
+const debug = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 function fail(e: unknown): void {
   const p = document.querySelector('.boot p') ?? document.body.appendChild(document.createElement('p'));
@@ -8,7 +10,7 @@ function fail(e: unknown): void {
 }
 try {
   const game = new Game(canvas);
-  if (import.meta.env.DEV || new URLSearchParams(location.search).has('debug')) (window as unknown as { volt: Game }).volt = game;
+  if (debug) (window as unknown as { volt: Game }).volt = game;
   const loop = (t: number) => { requestAnimationFrame(loop); game.tick(t); };
   requestAnimationFrame(loop);
   game.load().then(() => { const wait = () => (game.state.started ? game.ui.ready() : setTimeout(wait, 40)); wait(); }, fail);

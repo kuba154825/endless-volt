@@ -4,5 +4,5 @@ export default defineConfig({
   server: { port: 5173 },
   worker: { format: 'es' },
   build: { target: 'es2022', chunkSizeWarningLimit: 1200 },
-  test: { include: ['tests/**/*.test.ts', '.tmp/*.test.ts'], testTimeout: 60000 },
+  test: { include: ['tests/**/*.test.ts'], testTimeout: 60000 },
 });
