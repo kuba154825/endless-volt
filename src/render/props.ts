@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { RoadData } from '../world/build';
-import { INST, KIND_ID, KINDS, TREE_COUNT, type Kind } from '../world/kinds';
+import { INST, KIND_ID, KINDS, SOLID, TREE_COUNT, type Kind } from '../world/kinds';
 import type { Scatter, World } from '../world/world';
 import { GLSL_COMMON, patch, U, type PatchOptions } from './shared';
 import { GROUND_GLSL } from './surfaces';
@@ -14,7 +14,6 @@ const RANGE: Partial<Record<Kind, number>> = {
   rail: 620, post: 420, sign_left: 420, sign_right: 420, sign_info: 700, pole: 800, deck: 1800, pier: 1800, portal: 1800,
   house_a: 2200, house_b: 2200, barn: 2200, turbine: 5000, habitat: 2200, lander: 2000, antenna: 2200, solar: 1200, probe: 900, obelisk: 2600,
 };
-const SOLID: Partial<Record<Kind, number>> = { oak: 0.45, birch: 0.2, maple: 0.34, spruce: 0.28, pine: 0.32, acacia: 0.24, glowcap: 0.4, frond: 0.24, cactus: 0.2, rock_a: 0.7, rock_b: 0.7, boulder: 1.9, crystal: 0.7, cliff_a: 2.6, cliff_b: 2.1, cliff_c: 2.7, log: 0.8, stump: 0.4, pole: 0.17, house_a: 5.2, house_b: 5.6, barn: 7, turbine: 2.2, habitat: 4.6, lander: 3.4, antenna: 1.4, solar: 1.2, probe: 0.9, obelisk: 1 };
 const LEAFY = new Set<Kind>(['oak', 'birch', 'maple', 'spruce', 'pine', 'acacia', 'frond', 'fern', 'foxglove', 'umbel', 'shrub', 'shrub2', 'ivybush', 'tallgrass', 'bush', 'heather', 'sage']);
 const FLAT = new Set<Kind>(['fern', 'ivybush', 'heather', 'sage', 'tallgrass', 'foxglove', 'umbel', 'tendril', 'post', 'stump']);
 const BIG = new Set<Kind>(['cliff_a', 'cliff_b', 'cliff_c', 'boulder', 'pylon', 'portal', 'house_a', 'house_b', 'barn', 'habitat', 'lander', 'antenna', 'obelisk', 'deck']);

@@ -29,8 +29,9 @@ export class Traffic {
   readonly lamp = { value: 0 };
   /** Returns the gap to the next car in our lane and its speed. */
   readonly ahead = { gap: 1e9, speed: 0 };
-  update(dt: number, w: World, s: number, d: number, speed: number, night: number): void {
-    this.lamp.value = night; this.ahead.gap = 1e9; const counts = this.meshes.map(() => 0), road = w.terrain.road, E = road.halfWidth;
+  /** Advance the cars. Runs on the physics clock, so it behaves the same at any frame rate. */
+  simulate(dt: number, w: World, s: number, d: number, speed: number): void {
+    this.ahead.gap = 1e9; const road = w.terrain.road, E = road.halfWidth;
     for (const c of this.cars) {
       if (!this.enabled) { c.on = false; continue; }
       const rel = c.s - s;
@@ -40,7 +41,12 @@ export class Traffic {
       for (const o of this.cars) { const g = (o.s - c.s) * c.dir; if (o !== c && o.on && o.dir === c.dir && g > 0 && g < 40) want = Math.min(want, o.v * Math.min(1, g / 30)); }
       c.v += Math.max(-5 * dt, Math.min(1.6 * dt, want - c.v)); c.s += c.v * c.dir * dt;
       if (c.dir > 0 && c.s > s && c.s - s < this.ahead.gap) { this.ahead.gap = c.s - s - 4.8; this.ahead.speed = c.v; }
-      const D = Math.abs(c.s - s), li = D < 160 || this.meshes.length < 2 ? 0 : 1, im = this.meshes[li]; if (!im || D > 1500) continue;
+    }
+  }
+  update(w: World, s: number, night: number): void {
+    this.lamp.value = night; const counts = this.meshes.map(() => 0), road = w.terrain.road, E = road.halfWidth;
+    for (const c of this.cars) {
+      if (!c.on) continue; const lane = c.dir > 0 ? E / 2 : -E / 2, D = Math.abs(c.s - s), li = D < 160 || this.meshes.length < 2 ? 0 : 1, im = this.meshes[li]; if (!im || D > 1500) continue;
       road.at(c.s, this.p); const x = this.p.x + Math.cos(this.p.h) * lane, z = this.p.z + Math.sin(this.p.h) * lane; this.v.set(x - w.origin.x, roadSurface(this.p, lane) - w.origin.y, z - w.origin.z);
       this.e.set(Math.atan(this.p.g) * c.dir, -this.p.h + (c.dir < 0 ? Math.PI : 0), -this.p.bank * c.dir); this.m.compose(this.v, this.q.setFromEuler(this.e), this.one); const k = counts[li]!++; im.setMatrixAt(k, this.m); im.setColorAt(k, c.color);
     }

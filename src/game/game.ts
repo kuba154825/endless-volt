@@ -187,7 +187,7 @@ export class Game {
       const feats = this.world.terrain.features(P.z);
       for (const [a, b] of [[2.3, 0.94], [2.3, -0.94], [-2.35, 0.94], [-2.35, -0.94]] as const) {
         const x = P.x + fx * a + sx * b, z = P.z + fz * a + sz * b; this.world.terrain.road.nearest(x, z, 40, this.rp); const d = this.rp.d, s = this.rp.s, side = d > 0 ? 1 : 0; let lim = 1e9;
-        if (this.railSet.has(Math.floor(s / 4) * 2 + side)) lim = E + SHOULDER + 0.02; for (const q of feats) if ((q.type === 'bridge' && s > q.s0 - 3 && s < q.s1 + 3) || (q.type === 'tunnel' && s > q.s0 && s < q.s1)) lim = E + SHOULDER + (q.type === 'bridge' ? 0.05 : 0.2);
+        if (this.railSet.has(Math.floor(s / 4) * 2 + side)) lim = E + 0.70; for (const q of feats) if ((q.type === 'bridge' && s > q.s0 - 3 && s < q.s1 + 3) || (q.type === 'tunnel' && s > q.s0 && s < q.s1)) lim = E + SHOULDER + (q.type === 'bridge' ? 0.05 : 0.2);
         const over = Math.abs(d) - lim; if (over > 0 && over < 1.6) { const sg = d > 0 ? -1 : 1; push(Math.cos(this.rp.h) * sg, Math.sin(this.rp.h) * sg, over, a); }
       }
     }
@@ -210,8 +210,9 @@ export class Game {
     c.headlights = this.lights > 0.5; c.wipers = this.car.wiperActive; c.climate = this.settings.climate;
     if (this.auto.on) { this.auto.drive(v, this.world.terrain.road, this.ground.s, this.ground.d, this.world.terrain.road.halfWidth / 2, v.wheels[0]!.ground.grip * this.env.gripScale, this.env.gravity, this.traffic.ahead.gap, this.traffic.ahead.speed, c, dt); this.steer = c.steer; this.thr = c.throttle; this.brk = c.brake; this.reverse = false; if (Math.abs(this.ground.d) > 60) this.auto.on = false; }
   }
+  private trafficTick = 0;
   private step(dt: number): void {
-    const v = this.vehicle; this.p0.copy(v.position); this.q0.copy(v.orientation); this.driver(dt); v.step(this.controls, this.env, this.ground, dt); this.ground.sample(v.position.x, v.position.z, v.position.y - 0.5, v.wheels[0]!.ground); this.collide(dt);
+    const v = this.vehicle; if (this.trafficTick++ % 4 === 0) this.traffic.simulate(dt * 4, this.world, this.ground.s, this.ground.d, v.speed); this.p0.copy(v.position); this.q0.copy(v.orientation); this.driver(dt); v.step(this.controls, this.env, this.ground, dt); this.ground.sample(v.position.x, v.position.z, v.position.y - 0.5, v.wheels[0]!.ground); this.collide(dt);
     // water is soft: the car slows down and can be reset
     const i = this.waterDepth(); if (i > 0.35) v.velocity.multiplyScalar(1 - Math.min(0.05, i * 0.03));
     if (this.vehicle.position.y < this.ground.terrain.road.at(this.ground.s, this.rp).y - 90) this.reset();
@@ -298,7 +299,7 @@ export class Game {
     const sceneL = this.sky.sunColor.g * Math.max(0, c.sunDir.y) * vis + this.sky.ambient.g * 3.4 * (1 - 0.25 * n.over) + this.sky.moonColor.g * Math.max(0, c.moonDir.y) * 1.2 + 0.03 + c.snowCover * 0.9 * day * (0.5 + vis * 3), inTun = sceneL * (1 - under) + 1.1 * under; let ex = clamp(0.60 * (11 / inTun) ** 0.72, 0.40, 9); if (P.id === 'moon') ex = night > 0.5 ? 3 : 0.5; if (P.id === 'titan') ex *= 1.1; if (P.id === 'nyx') ex = Math.min(ex, 5.2); ex *= 1 - 0.30 * clamp(n.dens / 1.4, 0, 1) * day;
     if (this.post.hasMeter && this.started) { const key = 0.145 + 0.05 * c.snowCover + 0.025 * n.over - 0.045 * night, m = clamp(key / Math.max(this.post.metered, 1e-3), 0.12, 14); ex = clamp(ex ** 0.42 * m ** 0.58, 0.16, P.id === 'nyx' ? 5.2 : 9); }
     this.exposure += (ex - this.exposure) * (this.exposure > 0 && this.started && this.fade < 0.98 ? 1 - Math.exp(-real * 1.7) : 1); this.car.screenGain = 0.95 / this.exposure * (inside ? 1 : 0.8);
-    this.weatherFx(dt, P.id, under, night); this.traffic.update(dt, w, g.s, g.d, v.speed, this.lights > 0.4 || night > 0.4 ? 1 : 0);
+    this.weatherFx(dt, P.id, under, night); this.traffic.update(w, g.s, this.lights > 0.4 || night > 0.4 ? 1 : 0);
     if (this.frame % 4 === 0 && this.ready) this.screens.update(this.tele); this.ui.update(this.tele, this.flow, inside, real);
     if (c.thunderIn > 0 && (c.thunderIn -= dt) <= 0) this.audio.thunder(c.thunderPower);
     const wh = v.wheels, contact = wh.some(x => x.contact); this.audio.update({ speed: v.speed, motorRpm: pw.motorOmega * 9.5493, torque: pw.motorTorque, throttle: this.controls.throttle, surface: wh[0]!.ground.type, wet: c.wet * (1 - under), slide: v.gripUsed, contact, rain: n.rain, wind: ws, snow: n.snow, indoor: under, cockpit: inside, airDensity: P.airDensity, wiperPhase: this.car.wiperPhase, night, season: c.season, planet: P.id, biomeForest: this.biome[1]!, indicator: false });
