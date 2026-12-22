@@ -30,3 +30,4 @@ input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:22px
 #ui.hidden .hud,#ui.hidden .energy,#ui.hidden .gear,#ui.hidden .hint,#ui.hidden .toast,#ui.hidden .touch,#ui.hidden .msg{opacity:0!important;visibility:hidden}
 @media (max-width:620px){.hud{gap:12px;grid-template-columns:92px auto 92px}.speed b{font-size:54px;min-width:96px}.side b{font-size:19px}.pw{width:130px}.cell{display:none}}
 @media (prefers-reduced-motion:reduce){.boot svg{animation:none}}
+.gpu{font-size:12.5px;line-height:1.4}.gpu small{display:block;color:var(--warn);margin-top:4px}

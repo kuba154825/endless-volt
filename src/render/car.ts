@@ -76,13 +76,14 @@ export class CarModel {
       if (!exterior && n === 'trim_black') m.roughness = 0.22;
     }
     m.normalMap = src.normalMap; m.normalScale.copy(src.normalScale); m.aoMap = src.aoMap; m.aoMapIntensity = exterior ? 1 : 1.15;
-    m.side = src.side; m.name = n;
+    // trim is thin sheet geometry: draw both faces so no seam ever shows the road
+    m.side = exterior && n === 'paint' ? src.side : THREE.DoubleSide; if (!exterior && n === 'headliner') m.color.setRGB(0.115, 0.112, 0.108); m.name = n;
     if (n.startsWith('led_') || n === 'ambient_light') { m.emissive.copy(src.emissive); m.emissiveIntensity = 0; }
     if (n === 'mirror') { m.roughness = 0.02; m.metalness = 1; m.envMapIntensity = 0.9; }
     if (exterior) patch(m, shell);
     else {
       // The cabin receives sky light only through its windows
-      m.envMapIntensity = n === 'mirror' ? 0.9 : 0.42;
+      m.envMapIntensity = n === 'mirror' ? 0.9 : 0.62;
       patch(m, { key: 'cabin', noFog: true, steady: true });
     }
     this.mats.set(key, m);

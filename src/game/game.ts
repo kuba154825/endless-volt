@@ -78,6 +78,7 @@ export class Game {
     this.car.screens.driver.map = this.screens.driver; this.car.screens.center.map = this.screens.center;
     this.input = new Input(canvas);
     this.ui = new Ui(s, { change: k => this.changed(k), setHour: h => { this.climate.hour = h % 24; }, setSeason: x => this.climate.setSeason(x), setWeather: w => this.climate.setWeather(w), climate: () => ({ hour: this.climate.hour, season: this.climate.seasonName, weather: this.climate.weather }), key: c => this.key(c), capture: () => this.capture(), photoFov: v => { this.cams.free.fov = v; }, photoExposure: v => { this.photoEv = v; } });
+    this.ui.setGpu(this.gpu);
     this.input.onKey = c => this.key(c); this.input.onActivity = () => this.ui.activity(); this.input.onFirstGesture = () => { this.audio.start(); this.audio.setVolumes(s.volume, s.music, s.muted); };
     this.input.mouseSteer = s.mouseSteer; this.cams.mode = clamp(s.camera, 0, CAMERAS.length - 1);
     addEventListener('resize', () => this.resize()); addEventListener('visibilitychange', () => { if (document.hidden) saveSettings(s); this.last = performance.now(); });
@@ -218,10 +219,16 @@ export class Game {
   private readonly wi = { h: 0, d: 0, s: 0, lake: 0, waterY: -1e9, onBridge: false, tunnel: 0 }; private wt = 0; private wd = 0; private wasWet = false;
   private waterDepth(): number { if (this.wt-- <= 0) { this.wt = 20; const p = this.vehicle.position; this.world.terrain.query(p.x, p.z, 0, this.wi, false); this.wd = this.wi.onBridge || this.wi.waterY < -1e8 ? 0 : Math.max(0, this.wi.waterY - (p.y - 0.5)); if (this.wd > 0.8 && !this.wasWet && this.wi.d > 12) { this.ui.hint('A little too deep. Press <kbd>R</kbd> to return to the road.', 5); this.wasWet = true; } if (this.wd <= 0) this.wasWet = false; } return this.wd; }
 
+  private readonly fences: WebGLSync[] = [];
+  /** Graphics adapter the browser gave us, for the settings panel. */
+  get gpu(): string { const gl = this.renderer.getContext(), e = gl.getExtension('WEBGL_debug_renderer_info'); const n = e ? String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)) : 'unknown'; return /ANGLE \([^,]*, ([^(]+?) \(?/.exec(n)?.[1]?.replace(/ Direct3D.*/, '').trim() ?? n; }
   private last = performance.now();
   /** One displayed frame. */
   readonly tick = (now: number): void => {
-    const raw = Math.min(0.25, Math.max(0.0005, (now - this.last) / 1000)); this.last = now; if (this.times.length > 20000) this.times.splice(0, 10000); this.times.push(raw * 1000); this.advance(Math.min(raw, 0.1)); this.adapt(raw * 1000);
+    // never queue more than two frames on the GPU: that is what makes heavy scenes stutter instead of just running slower
+    const gl = this.renderer.getContext() as WebGL2RenderingContext; while (this.fences.length && gl.getSyncParameter(this.fences[0]!, gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(this.fences.shift()!);
+    if (this.fences.length > 1 && now - this.last < 250) return; for (const f of this.fences.splice(3)) gl.deleteSync(f);
+    const raw = Math.min(0.25, Math.max(0.0005, (now - this.last) / 1000)); this.last = now; if (this.times.length > 20000) this.times.splice(0, 10000); this.times.push(raw * 1000); this.advance(Math.min(raw, 0.1)); const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (f) { this.fences.push(f); gl.flush(); } this.adapt(raw * 1000);
   };
   advance(real: number): void {
     const dt = this.photo ? 0 : real * this.timeWarp, v = this.vehicle; this.frame++;
