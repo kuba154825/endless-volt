@@ -14,11 +14,11 @@ What 01-08 have: forest closing over the road, ferns/flowers/bushes/boulders up 
 - Do not keep re-running Blender or rendering previews. Batch changes, patch small things in code, check in the game.
 - Keep commands short.
 
-## Done in v1.0 (all committed)
-Headless Blender MCP pipeline, Volt GT car with interior and LODs, scenery kit, EV powertrain and vehicle physics (27 tests pass), endless road with bridges/tunnels/lakes, worker streaming, seasons, weather, windscreen rain and wipers, five planets, audio, UI, autodrive, photo mode, optional traffic. 30 simulated minutes of autodrive: no gaps, no leak.
+## Done (all committed)
+v1.0: headless Blender pipeline, Volt GT car, EV powertrain and physics, endless road, seasons, weather, wipers, five planets, audio, UI, autodrive, photo mode.
+v2 graphics overhaul: 60 % forest with undergrowth, cliffs, kerbs and rails, cable-stayed bridge, photo-style ground, cascaded shadows, sun shafts, AO, live light probe, puddle reflections, motion blur, film grade, foliage pre-pass, frame pacing, cabin seams closed, 5.6 s first start. 34 tests pass. README, DECISIONS and `screenshots/` are current.
 
 ## Open
-- Graphics overhaul (in progress, see `git log`).
-- Interior: gaps beside the vents, headliner tint, overall cabin light.
-- Autodrive once stood still for about 75 s in a soak with traffic; cause not found yet (`tools/soak.mjs` now logs it).
-- README.md, DECISIONS.md, final screenshots, performance pass, full soak on every planet.
+- The long accelerated soak (`npm run soak`) has not been repeated since the overhaul: the user stopped it. Run it only when they agree.
+- The old 75 s autodrive stall was never reproduced. Likely cause (traffic moving once per frame under time-warp) is fixed; unconfirmed in the full game.
+- First start is 5.6 s, target was 5 s. High averages 51 fps at 1080p in dense forest, target was 60.
