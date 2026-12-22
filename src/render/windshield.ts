@@ -15,7 +15,7 @@ const W = 768, H = 512;
 export class Windshield {
   private a: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   readonly uniforms = {
-    uWater: { value: null as THREE.Texture | null }, uScene: { value: null as THREE.Texture | null }, uWsOn: { value: 0 },
+    uWater: { value: null as THREE.Texture | null }, uWsOn: { value: 0 },
     uWsPx: { value: new THREE.Vector2(1 / W, 1 / H) }, uFrost: { value: 0 }, uWsAspect: { value: 1.6 },
   };
   private readonly sim: THREE.ShaderMaterial;
@@ -149,34 +149,63 @@ export class Windshield {
     this.uniforms.uWater.value = this.a[0].texture;
   }
 
-  /** Glass material: refracts the already rendered scene through the water. */
-  material(): THREE.ShaderMaterial {
+  /**
+   * Glass as premultiplied layers: film, beads, snow, then the reflection. Dry glass stays perfectly sharp because
+   * only water samples the previous frame (`uSceneTex`), offset by the surface slope of the droplet.
+   */
+  material(kind: 'front' | 'side'): THREE.ShaderMaterial {
     return new THREE.ShaderMaterial({
-      uniforms: { ...U, ...this.uniforms, uInside: { value: 1 }, uGlassAmb: { value: 1 } }, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
-      vertexShader: 'varying vec2 vW; varying vec3 vP,vN; varying vec4 vS; void main(){ vW=uv; vec4 w=modelMatrix*vec4(position,1.); vP=w.xyz; vN=normalize(mat3(modelMatrix)*normal); vS=projectionMatrix*viewMatrix*w; gl_Position=vS; }',
-      fragmentShader: `varying vec2 vW; varying vec3 vP,vN; varying vec4 vS; ${GLSL_COMMON} uniform sampler2D uWater,uScene; uniform float uWsOn,uFrost,uInside; uniform vec2 uWsPx;
-        float ht(vec2 p){ vec4 c=texture2D(uWater,p); return c.r*.55+c.g; }
+      uniforms: { ...U, ...this.uniforms, uInside: glassInside }, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation,
+      defines: kind === 'front' ? { FRONT: 1 } : {},
+      vertexShader: 'varying vec2 vW; varying vec3 vP,vN,vL; varying vec4 vS; void main(){ vW=uv; vL=position; vec4 w=modelMatrix*vec4(position,1.); vP=w.xyz; vN=normalize(mat3(modelMatrix)*normal); vS=projectionMatrix*viewMatrix*w; gl_Position=vS; }',
+      fragmentShader: `varying vec2 vW; varying vec3 vP,vN,vL; varying vec4 vS; ${GLSL_COMMON} uniform sampler2D uWater,uSceneTex; uniform float uWsOn,uFrost,uInside; uniform vec2 uWsPx;
+        vec4 water(vec2 p){
+        #ifdef FRONT
+          return texture2D(uWater,p);
+        #else
+          // side and rear glass: procedural beads that creep backwards
+          vec4 r=vec4(0.); for(int k=0;k<2;k++){ float s=k==0?42.:78.; vec2 q=p*s; q.x+=k==0?floor(uTime*1.5)*0.:0.; vec2 g=floor(q),f=fract(q)-.5; float n=hash12(g+float(k)*17.); float life=fract(uTime*(.03+.05*n)+n*7.); vec2 o=(vec2(hash12(g+3.),hash12(g+8.))-.5)*.5; float rad=(.14+.26*hash12(g+1.))*smoothstep(0.,.1,life)*smoothstep(1.,.7,life); float d=length((f-o)*vec2(1.,.8)); r.r=max(r.r,step(n,uWet*.62+uRain*.3)*smoothstep(rad,rad*.3,d)); }
+          r.a=uSnow*uSnow*smoothstep(.62,.80,texture2D(uNoise,p*.9).r+.25*uSnow*step(p.y,.2)); return r;
+        #endif
+        }
+        float ht(vec2 p){ vec4 c=water(p); return c.r*.55+c.g; }
+        vec4 over(vec4 b,vec3 c,float a){ return vec4(c*a+b.rgb*(1.-a),a+b.a*(1.-a)); }
         void main(){
+          #ifdef FRONT
+          vec2 P=vW; vec2 e=uWsPx;
+          #else
+          vec2 P=abs(vL.x)>.45?vL.zy:vL.xz; vec2 e=vec2(.0014);
+          #endif
           vec3 V=normalize(cameraPosition-vP); vec3 N=normalize(vN); if(dot(N,V)<0.) N=-N; vec2 sc=vS.xy/vS.w*.5+.5;
-          float F=.03+.97*pow(1.-max(dot(N,V),0.),5.); vec3 R=reflect(-V,N); vec3 env=skyAt(normalize(vec3(R.x,abs(R.y)+.02,R.z)));
-          float refl=uInside>.5?F*.25:F; vec3 col=texture2D(uScene,sc).rgb;
+          float F=.035+.965*pow(1.-max(dot(N,V),0.),5.); vec3 R=reflect(-V,N); vec3 env=skyAt(normalize(vec3(R.x,abs(R.y)+.02,R.z)));
+          float dist=distance(vP,cameraPosition); vec4 o=vec4(0.);
+          #ifndef FRONT
+          o=over(o,vec3(.004,.006,.006),uInside>.5?.10:.34);
+          #endif
+          #ifdef FRONT
           if(uWsOn>.5){
-            vec4 w=texture2D(uWater,vW); float h=ht(vW); vec2 g=vec2(ht(vW+vec2(uWsPx.x,0.))-ht(vW-vec2(uWsPx.x,0.)),ht(vW+vec2(0.,uWsPx.y))-ht(vW-vec2(0.,uWsPx.y)));
-            float wet=smoothstep(.06,.22,h); if(uInside<.5) g.x=-g.x;
-            float dist=distance(vP,cameraPosition); vec2 off=g*vec2(.62,.72)*.16/max(.35,dist);
-            vec3 sharp=texture2D(uScene,clamp(sc-off*wet,.002,.998)).rgb;
-            // each bead shows a tiny inverted view of the road
-            vec3 bead=texture2D(uScene,clamp(sc-g*.30/max(.4,dist),.002,.998)).rgb; 
-            // residual film: soft horizontal smear
-            vec3 blur=(texture2D(uScene,sc+vec2(.004,.002)).rgb+texture2D(uScene,sc-vec2(.004,-.002)).rgb+texture2D(uScene,sc+vec2(-.002,.005)).rgb+texture2D(uScene,sc+vec2(.002,-.005)).rgb)*.25;
-            col=mix(col,blur,clamp(w.b*.9+uRain*.06,0.,1.)); col=mix(col,mix(sharp,bead,.6),wet);
-            vec3 Nw=normalize(N+vec3(g.x,g.y*.4,g.y)*1.4); float sp=pow(max(dot(reflect(-uSunDir,Nw),V),0.),60.); 
-            col*=1.-wet*.18*smoothstep(.0,.7,length(g)); col+=skyAt(vec3(0.,1.,0.))*smoothstep(.25,.9,g.y)*wet*.35+uSunCol*sp*wet*.06; col+=skyAt(vec3(0.,.6,-.8))*w.b*.05;
-            float sn=smoothstep(.12,.6,w.a); vec3 light=skyAt(vec3(0.,1.,0.))*2.4+uSunCol*.10*max(uSunDir.y,0.); col=mix(col,light*(uInside>.5?.50:.95)*(.82+.3*texture2D(uNoise,vW*6.).b),sn*.96);
+          #else
+          if(uWet>.02||uSnow>.05){
+          #endif
+            vec4 w=water(P); float h=w.r*.55+w.g; vec2 g=vec2(ht(P+vec2(e.x,0.))-ht(P-vec2(e.x,0.)),ht(P+vec2(0.,e.y))-ht(P-vec2(0.,e.y))); float wet=smoothstep(.05,.20,h); if(uInside<.5) g.x=-g.x;
+            float film=clamp(w.b*.95,0.,1.);
+            if(film>.01){ vec3 bl=(texture2D(uSceneTex,sc+vec2(.005,.002)).rgb+texture2D(uSceneTex,sc-vec2(.005,-.002)).rgb+texture2D(uSceneTex,sc+vec2(-.002,.006)).rgb+texture2D(uSceneTex,sc+vec2(.002,-.006)).rgb)*.25; o=over(o,bl*1.02+skyAt(vec3(0.,.5,-.86))*.03,film*.85); }
+            if(wet>.01){
+              float k=1./max(.4,dist); vec2 a=clamp(sc-g*.13*k,.003,.997), b=clamp(sc-g*.34*k,.003,.997);
+              vec3 c=mix(texture2D(uSceneTex,a).rgb,texture2D(uSceneTex,b).rgb,.55); float sl=length(g);
+              c*=1.-.45*smoothstep(.12,.75,sl)*smoothstep(-.2,.5,-g.y+.2); c+=skyAt(vec3(0.,1.,0.))*smoothstep(.12,.6,g.y)*.30;
+              vec3 Nw=normalize(N+vec3(g.x,0.,-g.y)*1.6); c+=uSunCol*pow(max(dot(reflect(-uSunDir,Nw),V),0.),40.)*.05; o=over(o,c,wet*.97); }
+            float sn=smoothstep(.10,.55,w.a); if(sn>.01){ vec3 light=skyAt(vec3(0.,1.,0.))*2.4+uSunCol*.10*max(uSunDir.y,0.); o=over(o,light*(uInside>.5?.55:.95)*(.80+.35*texture2D(uNoise,P*6.).b),sn*.97); }
           }
-          float fr=uFrost*smoothstep(.35,.0,min(min(vW.x,1.-vW.x),min(vW.y,1.-vW.y))+.3*(texture2D(uNoise,vW*2.).r-.4)); col=mix(col,skyAt(vec3(0.,1.,0.))*2.,fr*.55);
-          gl_FragColor=vec4(mix(col,env,refl*(1.-uIndoor)),1.);
+          #ifdef FRONT
+          float fr=uFrost*smoothstep(.30,.0,min(min(vW.x,1.-vW.x),min(vW.y,1.-vW.y))+.35*(texture2D(uNoise,vW*2.).r-.4)); o=over(o,skyAt(vec3(0.,1.,0.))*2.,fr*.6);
+          #endif
+          float rf=(uInside>.5?F*.10:F)*(1.-uIndoor*.8); o=vec4(o.rgb*(1.-rf)+env*rf,o.a+rf*(1.-o.a));
+          gl_FragColor=o;
         }`,
     });
   }
 }
+/** 1 while the camera sits in the cabin; shared by every pane. */
+export const glassInside = { value: 1 };

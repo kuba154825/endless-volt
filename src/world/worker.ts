@@ -1,4 +1,3 @@
-/// <reference lib="webworker" />
 import type { WorldParams } from '../config/planets';
 import { Builder } from './build';
 
@@ -10,7 +9,7 @@ export type Job =
   | { k: 'grass'; id: number; x: number; z: number };
 
 let b: Builder | null = null, gen = 0, jobs = 0;
-const ctx = self as unknown as DedicatedWorkerGlobalScope;
+const ctx = self as unknown as { onmessage: ((e: MessageEvent<Job>) => void) | null; postMessage(m: unknown, t: Transferable[]): void };
 function buffers(o: unknown, out: Set<ArrayBuffer>): void {
   if (ArrayBuffer.isView(o)) out.add(o.buffer as ArrayBuffer);
   else if (o && typeof o === 'object') for (const v of Object.values(o)) buffers(v, out);

@@ -160,7 +160,7 @@ export function roadMaterial(halfWidth: { value: number }): THREE.MeshStandardMa
         for(int i=0;i<18;i++){
           vec3 p=vEvPos+Rw*tt; vec4 q=uPrevVP*vec4(p,1.); if(q.w<=0.) break; vec3 s=q.xyz/q.w*.5+.5; if(s.x<0.||s.x>1.||s.y<0.||s.y>1.) break;
           float dz=texture2D(uSceneDepth,s.xy).r; 
-          vec4 a=uPrevInv*vec4(s.xy*2.-1.,dz*2.-1.,1.); float zs=distance(a.xyz/a.w,cameraPosition), zr=distance(p,cameraPosition);
+          vec4 a=uPrevInv*vec4(s.xy*2.-1.,uRev>.5?dz:dz*2.-1.,1.); float zs=distance(a.xyz/a.w,cameraPosition), zr=distance(p,cameraPosition);
           if(zr>zs+.05&&zr<zs+max(1.2,tt*.35)){ hit=texture2D(uSceneTex,s.xy).rgb; vec2 e=smoothstep(0.,.12,s.xy)*smoothstep(0.,.12,1.-s.xy); ok=e.x*e.y; break; }
           tt*=1.33; 
         }

@@ -17,7 +17,7 @@ export class Post {
     void main(){vec3 c=texture2D(t,vUv).rgb*.25;for(int i=0;i<4;i++){vec2 o=i==0?vec2(1.,1.):i==1?vec2(-1.,1.):i==2?vec2(1.,-1.):vec2(-1.,-1.);c+=texture2D(t,vUv+o*px).rgb*.1875;}gl_FragColor=vec4(c*w,1.);}`,
     { t: { value: null }, px: { value: new THREE.Vector2() }, w: { value: 1 } }, { blending: THREE.AdditiveBlending, transparent: true });
   private readonly copy = shader('varying vec2 vUv;uniform sampler2D t;void main(){gl_FragColor=texture2D(t,vUv);}', { t: { value: null } });
-  readonly comp = shader(`varying vec2 vUv;uniform sampler2D tS,tB,tD;uniform float exposure,bloom,vig,sat,fade,sharp,grain,time,shaft,contrast;uniform vec2 px,sunUv;uniform vec3 tint,sunC;
+  readonly comp = shader(`varying vec2 vUv;uniform sampler2D tS,tB,tD;uniform float exposure,bloom,vig,sat,fade,sharp,grain,time,shaft,contrast,rev;uniform vec2 px,sunUv;uniform vec3 tint,sunC;
     float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
     vec3 agx(vec3 v){
       const mat3 a=mat3(.842479062253094,.0423282422610123,.0423756549057051,.0784335999999992,.878468636469772,.0784336,.0792237451477643,.0791661274605434,.879142973793104);
@@ -31,7 +31,7 @@ export class Post {
       if(sharp>0.){vec3 n=(texture2D(tS,vUv+vec2(px.x,0.)).rgb+texture2D(tS,vUv-vec2(px.x,0.)).rgb+texture2D(tS,vUv+vec2(0.,px.y)).rgb+texture2D(tS,vUv-vec2(0.,px.y)).rgb)*.25;vec3 d=c-n;float lim=.12*max(max(c.r,c.g),c.b);c+=clamp(d*sharp,-lim,lim);c=max(c,vec3(0.));}
       vec3 b=texture2D(tB,vUv).rgb;
       c=mix(c,b,bloom);
-      if(shaft>0.){float s=0.;vec2 d=(sunUv-vUv)/22.;vec2 p=vUv+d*h(gl_FragCoord.xy);float w=1.;for(int i=0;i<20;i++){float z=texture2D(tD,p).r;s+=step(.99999,z)*w;w*=.94;p+=d;}c+=sunC*s*.05*shaft*exp(-length((sunUv-vUv)*vec2(1.7,1.))*2.6);}
+      if(shaft>0.){float s=0.;vec2 d=(sunUv-vUv)/22.;vec2 p=vUv+d*h(gl_FragCoord.xy);float w=1.;for(int i=0;i<20;i++){float z=texture2D(tD,p).r;s+=(rev>.5?step(z,1e-6):step(.99999,z))*w;w*=.94;p+=d;}c+=sunC*s*.05*shaft*exp(-length((sunUv-vUv)*vec2(1.7,1.))*2.6);}
       c*=exposure*tint;
       c=agx(c);
       vec2 q=vUv-.5;c*=1.-vig*dot(q,q)*1.5;
@@ -39,7 +39,7 @@ export class Post {
       c=pow(c,vec3(2.2));c=mix(c*12.92,1.055*pow(max(c,vec3(1e-5)),vec3(1./2.4))-.055,step(.0031308,c));
       c+=(h(gl_FragCoord.xy+fract(time)*97.)-.5)*(grain+1./255.);
       gl_FragColor=vec4(c*fade,1.);}`,
-    { tS: { value: null }, tB: { value: null }, tD: { value: null }, exposure: { value: 0.2 }, bloom: { value: 0.045 }, vig: { value: 0.35 }, sat: { value: 1.18 }, contrast: { value: 1.22 }, fade: { value: 1 }, sharp: { value: 0.3 }, grain: { value: 0.006 }, time: { value: 0 }, shaft: { value: 0 }, px: { value: new THREE.Vector2() }, sunUv: { value: new THREE.Vector2() }, tint: { value: new THREE.Color(1, 1, 1) }, sunC: { value: new THREE.Color() } });
+    { tS: { value: null }, tB: { value: null }, tD: { value: null }, exposure: { value: 0.2 }, bloom: { value: 0.045 }, vig: { value: 0.35 }, sat: { value: 1.18 }, contrast: { value: 1.22 }, fade: { value: 1 }, sharp: { value: 0.3 }, grain: { value: 0.006 }, time: { value: 0 }, shaft: { value: 0 }, rev: U.uRev, px: { value: new THREE.Vector2() }, sunUv: { value: new THREE.Vector2() }, tint: { value: new THREE.Color(1, 1, 1) }, sunC: { value: new THREE.Color() } });
   private w = 0; private h = 0;
 
   constructor(private readonly r: THREE.WebGLRenderer, public samples = 4) {
@@ -47,7 +47,7 @@ export class Post {
     this.history = rt(8, 8, { minFilter: THREE.LinearFilter });
   }
   private makeScene(w: number, h: number): THREE.WebGLRenderTarget {
-    const d = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
+    const d = new THREE.DepthTexture(w, h, THREE.FloatType);
     return new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.samples, depthTexture: d, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   }
   resize(w: number, h: number, force = false): void {
@@ -64,7 +64,7 @@ export class Post {
   }
   private depthMat = new THREE.ShaderMaterial({ vertexShader: 'varying vec2 vUv;void main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,1.,1.);}', fragmentShader: 'varying vec2 vUv;uniform sampler2D t;uniform highp sampler2D d;void main(){gl_FragColor=texture2D(t,vUv);gl_FragDepth=texture2D(d,vUv).r;}', uniforms: { t: { value: null }, d: { value: null } }, depthTest: true, depthFunc: THREE.AlwaysDepth, depthWrite: true });
   private makeHistory(w: number, h: number): THREE.WebGLRenderTarget {
-    return new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType), minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    return new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(w, h, THREE.FloatType), minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   }
 
   /** Keep last frame colour and depth for screen-space reflections in puddles. */

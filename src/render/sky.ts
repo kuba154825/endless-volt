@@ -195,7 +195,7 @@ export class Sky {
     this.lutMat = shader(LUT_FRAG, { ...U, uRay: { value: new THREE.Vector3() }, uMieCol: { value: new THREE.Vector3() }, uSun: { value: new THREE.Vector3() }, uMoonDir: { value: new THREE.Vector3() }, uAtm: { value: new THREE.Vector4() }, uSunTint: { value: new THREE.Color(1, 1, 1) }, uOver: { value: 0 }, uMoonE: { value: 0 } });
     this.cloudMat = shader(CLOUD_FRAG, { ...U, uVol: { value: makeCloudVolume() }, uCl: { value: new THREE.Vector4() }, uSunL: { value: new THREE.Color() }, uAmb: { value: new THREE.Color() }, uSunD: { value: new THREE.Vector3() }, uOff: { value: this.offset }, uDense: { value: 1 } });
     const mk = (env: number) => new THREE.ShaderMaterial({
-      vertexShader: 'varying vec3 vDir;void main(){vDir=position;vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.);gl_Position=vec4(p.xy,p.w*.999999,p.w);}',
+      vertexShader: 'varying vec3 vDir;uniform float uRev;void main(){vDir=position;vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.);gl_Position=vec4(p.xy,uRev>.5?p.w*1e-7:p.w*.999999,p.w);}',
       fragmentShader: DOME_FRAG, side: THREE.BackSide, depthWrite: false, toneMapped: false,
       uniforms: { ...U, uC0: { value: null }, uC1: { value: null }, uMix: { value: 0 }, uStars: { value: 1 }, uSunSize: { value: 0.0047 }, uEnv: { value: env }, uRot: { value: 0 }, uCloudOn: { value: 1 }, uSunDisc: { value: new THREE.Color() }, uMoonDir: { value: new THREE.Vector3() }, uGround: { value: new THREE.Color() }, uMoonOn: { value: 1 }, uFlash: { value: 0 } },
     });

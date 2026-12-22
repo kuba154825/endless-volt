@@ -13,6 +13,7 @@ const RANGE: Partial<Record<Kind, number>> = {
   rail: 620, post: 420, sign_left: 420, sign_right: 420, sign_info: 700, pole: 800, deck: 1800, pier: 1800, portal: 1800,
   house_a: 2200, house_b: 2200, barn: 2200, turbine: 5000, habitat: 2200, lander: 2000, antenna: 2200, solar: 1200, probe: 900, obelisk: 2600,
 };
+const SOLID: Partial<Record<Kind, number>> = { oak: 0.45, birch: 0.2, maple: 0.34, spruce: 0.28, pine: 0.32, acacia: 0.24, glowcap: 0.4, frond: 0.24, cactus: 0.2, rock_a: 0.7, rock_b: 0.7, boulder: 1.9, crystal: 0.7, pole: 0.17, house_a: 5.2, house_b: 5.6, barn: 7, turbine: 2.2, habitat: 4.6, lander: 3.4, antenna: 1.4, solar: 1.2, probe: 0.9, obelisk: 1 };
 const MAX_RANGE = 5000;
 
 const SEASON_GLSL = /* glsl */ `
@@ -383,6 +384,17 @@ export class Props {
       final: 'float back=pow(max(dot(normalize(vEvPos-cameraPosition),uSunDir),0.),4.); outgoingLight+=diffuseColor.rgb*uSunCol*vG.x*(.05+.5*back)*cloudShadow(vEvPos)*step(0.,uSunDir.y);',
       normal: 'normal=normalize(vNormal);',
     });
+  }
+  /** Solid objects near a point: x, z, radius. */
+  colliders(x: number, z: number, reach: number, out: number[]): void {
+    out.length = 0;
+    for (const s of this.sources.values()) {
+      if (Math.hypot((s.r ? s.wx : s.wx + 128) - x, (s.r ? s.wz : s.wz + 128) - z) > (s.r || 182) + reach) continue;
+      for (const [k, list] of s.kinds) {
+        const r = SOLID[KINDS[k]!]; if (!r) continue;
+        for (const i of list) { const wx = s.wx + s.data[i]!, wz = s.wz + s.data[i + 2]!; if (Math.hypot(wx - x, wz - z) < reach + r * s.data[i + 3]!) out.push(wx, wz, r * s.data[i + 3]!); }
+      }
+    }
   }
   get counts(): Record<string, number> { const o: Record<string, number> = {}; for (const [k, p] of this.pools) if (p.n) o[k] = p.n; return o; }
 }

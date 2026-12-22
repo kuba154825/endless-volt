@@ -30,6 +30,7 @@ export const U = {
   uPrevVP: { value: new THREE.Matrix4() },
   uPrevInv: { value: new THREE.Matrix4() },
   uSsr: { value: 0 },
+  uRev: { value: 0 }, // 1 when the depth buffer is reversed
   uCar: { value: new THREE.Matrix4() }, // world -> car space
   uIndoor: { value: 0 },
   /** main camera position in render space; valid in shadow passes too */
@@ -40,7 +41,7 @@ export type SharedUniforms = typeof U;
 export const GLSL_COMMON = /* glsl */ `
 #ifndef EV_COMMON
 #define EV_COMMON
-uniform float uTime, uSeason, uSnow, uWet, uPuddle, uRain, uNight, uPlanet, uSsr, uIndoor;
+uniform float uTime, uSeason, uSnow, uWet, uPuddle, uRain, uNight, uPlanet, uSsr, uIndoor, uRev;
 uniform sampler2D uSky, uNoise, uDetail;
 uniform vec4 uFog, uWind, uCloud, uBiome;
 uniform vec3 uFogTint, uSunDir, uSunCol;
