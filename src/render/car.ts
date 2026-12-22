@@ -25,6 +25,8 @@ const SHELL: PatchOptions = {
 /** Loads the Volt GT, owns every animated part, its lamps, screens and the glass. */
 export class CarModel {
   readonly root = new THREE.Group();
+  /** Headlights live outside `root`: hiding the car for the probe must not change the number of lights, which would recompile every shader. */
+  readonly lamps = new THREE.Group();
   readonly nodes = new Map<string, THREE.Object3D>();
   windshield!: Windshield;
   readonly wipers: WiperPose[] = [];
@@ -54,7 +56,7 @@ export class CarModel {
     for (const s of [-1, 1]) {
       const l = new THREE.SpotLight(0xfff1de, 0, 210, 0.60, 0.25, 1.15); l.map = beam; l.shadow.mapSize.set(8, 8);
       l.position.set(s * 0.68, 0.62, -2.05); l.target.position.set(s * 1.6, 0.35, -36);
-      this.spots.push(l); this.root.add(l, l.target);
+      this.spots.push(l); this.lamps.add(l, l.target);
     }
   }
 
@@ -178,7 +180,7 @@ export class CarModel {
   pose(p: THREE.Vector3, q: THREE.Quaternion, origin: THREE.Vector3): void {
     this.root.quaternion.copy(q);
     this.root.position.set(0, -VEHICLE.cgHeight, 0).applyQuaternion(q).add(p).sub(origin);
-    this.root.updateMatrixWorld(true);
+    this.root.updateMatrixWorld(true); this.lamps.position.copy(this.root.position); this.lamps.quaternion.copy(q); this.lamps.updateMatrixWorld(true);
   }
   setPaint(c: string): void { this.paint.value.set(c); }
 }

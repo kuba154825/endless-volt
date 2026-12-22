@@ -95,7 +95,8 @@ void main(){
 
 const DOME_FRAG = `varying vec3 vDir;${GLSL_COMMON}
 uniform sampler2D uC0,uC1; uniform float uMix,uStars,uSunSize,uEnv,uRot,uCloudOn; uniform vec3 uSunDisc,uMoonDir,uGround; uniform float uMoonOn,uFlash;
-float vnoise(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); float r=0.; for(int k=0;k<8;k++){ vec3 o=vec3(k&1,(k>>1)&1,(k>>2)&1); vec3 w=mix(1.-f,f,o); r+=w.x*w.y*w.z*hash12(i.xy+o.xy+(i.z+o.z)*37.17);} return r; }
+// 3D value noise from two slices of the shared 2D noise texture: far cheaper to compile and run than hashing corners
+float vnoise(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); vec2 u=i.xy+f.xy; float a=textureLod(uNoise,(u+i.z*vec2(37.,17.)+.5)/256.,0.).b,b=textureLod(uNoise,(u+(i.z+1.)*vec2(37.,17.)+.5)/256.,0.).b; return mix(a,b,f.z); }
 float fb(vec3 p){ return vnoise(p)*.5+vnoise(p*2.1+3.)*.25+vnoise(p*4.3+7.)*.13+vnoise(p*8.7)*.07; }
 vec3 stars(vec3 d){
   float c=cos(uRot),s=sin(uRot); d=vec3(d.x,d.y*c-d.z*s,d.y*s+d.z*c);
@@ -119,6 +120,7 @@ void main(){
   vec3 extra=vec3(0.);
   float bright=dot(c,vec3(.333));
   float starV=uStars*exp(-bright*90.);
+#ifndef ENV
   if(uEnv<.5&&starV>.002&&d.y>-.05) extra+=stars(d)*starV*(uPlanet>1.5&&uPlanet<2.5?.55:.05);
   if(uEnv<.5){
     vec3 n;
@@ -138,6 +140,7 @@ void main(){
       else extra+=vec3(.15,.35,.9)*.10*exp(-max(0.,acos(clamp(dot(d,ec),-1.,1.))-.042)*320.);
     }
   }
+#endif
   float mu=dot(d,uSunDir); float ang=acos(clamp(mu,-1.,1.));
   float disc=smoothstep(uSunSize*1.12,uSunSize*.9,ang);
   extra+=uSunDisc*disc*(uEnv>.5?0.:1.)*smoothstep(-.03,.0,d.y);
@@ -174,8 +177,8 @@ export class Sky {
   readonly dome: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly envDome: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly envScene = new THREE.Scene();
-  private readonly cube = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType, generateMipmaps: false });
-  private readonly cubeCam = new THREE.CubeCamera(0.1, 10, this.cube);
+  private cube!: THREE.WebGLCubeRenderTarget;
+  private cubeCam!: THREE.CubeCamera;
   private readonly pmrem: THREE.PMREMGenerator;
   private env: [THREE.WebGLRenderTarget | null, THREE.WebGLRenderTarget | null] = [null, null];
   private slice = 0;
@@ -188,7 +191,8 @@ export class Sky {
   private readonly offset = new THREE.Vector2();
   private planet!: Planet;
 
-  constructor(private readonly r: THREE.WebGLRenderer, width = 1536) {
+  constructor(private readonly r: THREE.WebGLRenderer, width = 1536, envSize = 64) {
+    this.setEnvSize(envSize);
     U.uSky.value = this.lut.texture;
     const crt = () => new THREE.WebGLRenderTarget(width, width / 4, { ...HALF, wrapS: THREE.RepeatWrapping });
     this.clouds = [crt(), crt(), crt()];
@@ -196,7 +200,7 @@ export class Sky {
     this.cloudMat = shader(CLOUD_FRAG, { ...U, uVol: { value: makeCloudVolume() }, uCl: { value: new THREE.Vector4() }, uSunL: { value: new THREE.Color() }, uAmb: { value: new THREE.Color() }, uSunD: { value: new THREE.Vector3() }, uOff: { value: this.offset }, uDense: { value: 1 } });
     const mk = (env: number) => new THREE.ShaderMaterial({
       vertexShader: 'varying vec3 vDir;uniform float uRev;void main(){vDir=position;vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.);gl_Position=vec4(p.xy,uRev>.5?p.w*1e-7:p.w*.999999,p.w);}',
-      fragmentShader: DOME_FRAG, side: THREE.BackSide, depthWrite: false, toneMapped: false,
+      fragmentShader: DOME_FRAG, defines: env ? { ENV: 1 } : {}, side: THREE.BackSide, depthWrite: false, toneMapped: false,
       uniforms: { ...U, uC0: { value: null }, uC1: { value: null }, uMix: { value: 0 }, uStars: { value: 1 }, uSunSize: { value: 0.0047 }, uEnv: { value: env }, uRot: { value: 0 }, uCloudOn: { value: 1 }, uSunDisc: { value: new THREE.Color() }, uMoonDir: { value: new THREE.Vector3() }, uGround: { value: new THREE.Color() }, uMoonOn: { value: 1 }, uFlash: { value: 0 } },
     });
     const g = new THREE.SphereGeometry(1, 32, 16);
@@ -207,6 +211,9 @@ export class Sky {
     this.envScene.add(this.envDome);
     this.pmrem = new THREE.PMREMGenerator(r);
   }
+
+  /** Must match the light probe: a different size would force every material to recompile. */
+  setEnvSize(n: number): void { this.cube?.dispose(); this.env.forEach(e => e?.dispose()); this.env = [null, null]; this.cube = new THREE.WebGLCubeRenderTarget(n, { type: THREE.HalfFloatType, generateMipmaps: false }); this.cubeCam = new THREE.CubeCamera(0.1, 10, this.cube); }
 
   setPlanet(p: Planet): void {
     this.planet = p;

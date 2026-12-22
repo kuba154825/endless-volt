@@ -64,7 +64,7 @@ export class Game {
     r.toneMapping = THREE.NoToneMapping; r.outputColorSpace = THREE.LinearSRGBColorSpace; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.info.autoReset = false; r.setPixelRatio(1);
     U.uRev.value = r.capabilities.reversedDepthBuffer ? 1 : 0; if (!U.uRev.value) this.camera.near = 0.09;
     const t = makeNoiseTextures(); U.uNoise.value = t.noise; U.uDetail.value = t.detail;
-    this.sky = new Sky(r, q.clouds); this.post = new Post(r, q.samples);
+    this.sky = new Sky(r, q.clouds, q.probe); this.post = new Post(r, q.samples);
     this.world = new World({ terrainRadius: q.terrain, roadAhead: q.road, treeRadius: q.trees, grassRadius: q.grass ? q.grass + 24 : 0, underRadius: q.under + 20, splitK: q.split }, {
       underReady: c => this.props.underReady(c), underGone: c => this.props.underGone(c),
       scatterReady: c => this.props.scatterReady(c), scatterGone: c => this.props.scatterGone(c), grassReady: c => this.props.grassReady(c), grassGone: c => this.props.grassGone(c),
@@ -74,7 +74,7 @@ export class Game {
     this.ground = new GameGround(this.climate); this.ground.tunnelAt = x => this.world.isInTunnel(x);
     this.probe = new Probe(r, q.probe); this.shadowSetup(); this.props.shadowCams = this.suns.map(l => l.shadow.camera); this.post.flags = { ao: q.ao, shafts: q.shafts, blur: q.blur * 0.8, ssrFull: q.ssrFull };
     this.rain = new Fall('rain', q.fall, [46, 22, 46]); this.snow = new Fall('snow', q.fall, [34, 18, 34]); this.leaves = new Fall('leaf', q.leaves, [44, 15, 44]); this.dust = new Fall('dust', 130, [60, 14, 60]); this.motes = new Fall('spark', 220, [30, 9, 30]);
-    this.scene.add(this.sky.dome, this.world.group, this.props.group, this.car.root, ...this.suns, ...this.suns.map(x => x.target), this.rain.mesh, this.snow.mesh, this.leaves.mesh, this.dust.mesh, this.motes.mesh, this.spray.mesh, this.bolt.mesh, this.traffic.group);
+    this.scene.add(this.sky.dome, this.world.group, this.props.group, this.car.root, this.car.lamps, ...this.suns, ...this.suns.map(x => x.target), this.rain.mesh, this.snow.mesh, this.leaves.mesh, this.dust.mesh, this.motes.mesh, this.spray.mesh, this.bolt.mesh, this.traffic.group);
     this.car.screens.driver.map = this.screens.driver; this.car.screens.center.map = this.screens.center;
     this.input = new Input(canvas);
     this.ui = new Ui(s, { change: k => this.changed(k), setHour: h => { this.climate.hour = h % 24; }, setSeason: x => this.climate.setSeason(x), setWeather: w => this.climate.setWeather(w), climate: () => ({ hour: this.climate.hour, season: this.climate.seasonName, weather: this.climate.weather }), key: c => this.key(c), capture: () => this.capture(), photoFov: v => { this.cams.free.fov = v; }, photoExposure: v => { this.photoEv = v; } });
@@ -120,7 +120,7 @@ export class Game {
     const props = Promise.all([ktx.loadAsync(`${base}assets/foliage.ktx2`), g.loadAsync(`${base}assets/scenery.glb`)]).then(([f, s]) => { f.colorSpace = THREE.SRGBColorSpace; f.anisotropy = 4; this.props.load(s.scene, f, r); });
     const ground = (async () => { const names = ['forest', 'moss', 'meadow', 'rock', 'asphalt', 'dirt']; for (const [k, u] of [['c', U.uGC], ['n', U.uGN]] as const) u.value = stack(await Promise.all(names.map(n => ktx.loadAsync(`${base}assets/ground/${n}_${k}.ktx2`))), k === 'c'); })();
     const car = await g.loadAsync(`${base}assets/car_lod0.glb`); this.car.load(car.scene, r); this.mirrors();
-    await props; await ground; await r.compileAsync(this.scene, this.camera).catch(() => undefined);
+    await props; await ground; this.scene.environment = this.sky.bakeEnvironment(); await r.compileAsync(this.scene, this.camera).catch(() => undefined);
     this.ready = true;
     void Promise.all([g.loadAsync(`${base}assets/car_lod1.glb`), g.loadAsync(`${base}assets/car_lod2.glb`)]).then(l => { this.traffic.load(l.map(x => x.scene)); ktx.dispose(); });
   }
@@ -142,7 +142,7 @@ export class Game {
   }
   setQuality(q: Quality): void {
     const p = PRESETS[q]; this.settings.quality = q; this.scale = 1; this.post.samples = p.samples; Object.assign(this.world.q, { terrainRadius: p.terrain, roadAhead: p.road, treeRadius: p.trees, grassRadius: p.grass ? p.grass + 24 : 0, underRadius: p.under + 20, splitK: p.split });
-    this.props.setQuality({ lod0: p.lod0, lod1: p.lod1, grass: p.grass, grassDensity: p.grassDensity, far: p.far }); this.shadowSetup(); this.post.flags = { ao: p.ao, shafts: p.shafts, blur: p.blur * 0.8, ssrFull: p.ssrFull }; this.probe = new Probe(this.renderer, p.probe); this.scene.remove(this.leaves.mesh); this.leaves.mesh.geometry.dispose(); this.leaves = new Fall('leaf', p.leaves, [44, 15, 44]); this.scene.add(this.leaves.mesh); this.newWorld(this.ground.s); this.resize(true);
+    this.props.setQuality({ lod0: p.lod0, lod1: p.lod1, grass: p.grass, grassDensity: p.grassDensity, far: p.far }); this.shadowSetup(); this.post.flags = { ao: p.ao, shafts: p.shafts, blur: p.blur * 0.8, ssrFull: p.ssrFull }; this.probe = new Probe(this.renderer, p.probe); this.sky.setEnvSize(p.probe); this.scene.environment = null; this.envAge = 999; this.scene.remove(this.leaves.mesh); this.leaves.mesh.geometry.dispose(); this.leaves = new Fall('leaf', p.leaves, [44, 15, 44]); this.scene.add(this.leaves.mesh); this.newWorld(this.ground.s); this.resize(true);
   }
   private key(c: string): void {
     const s = this.settings, u = this.ui;
