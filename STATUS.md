@@ -22,3 +22,6 @@ v2 graphics overhaul: 60 % forest with undergrowth, cliffs, kerbs and rails, cab
 - The long accelerated soak (`npm run soak`) has not been repeated since the overhaul: the user stopped it. Run it only when they agree.
 - The old 75 s autodrive stall was never reproduced. Likely cause (traffic moving once per frame under time-warp) is fixed; unconfirmed in the full game.
 - First start is 5.6 s, target was 5 s. High averages 51 fps at 1080p in dense forest, target was 60.
+
+## Live site
+https://endless-volt.vercel.app (Vercel project `endless-volt`, team `j116596491s-projects`). Not linked to GitHub: a push does not deploy. To update: `npm run build`, then `npx vercel link --cwd dist --project endless-volt --yes` and `npx vercel deploy --cwd dist --prod --yes`. Link writes a token to `dist/.env.local`; delete it afterwards. Source: private repo `kuba154825/endless-volt`.
