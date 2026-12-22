@@ -240,7 +240,7 @@ def build_interior(X, P):
             for k in range(r * 6): a = k / (r * 6) * 2 * math.pi; S.append(cyl("sd", .0032, .002, (s * .7385, .50 + math.cos(a) * r * .0145, .405 + math.sin(a) * r * .0145), "X", M["satin"], 6))
 
     # --- headliner and pillar trims: the greenhouse offset inwards, windows left open
-    h = GH.mesh("headliner", 3, 3, M["weave"], v0=.35)
+    h = GH.mesh("headliner", 3, 2.4, M["weave"], v0=.35)
     for v in h.data.vertices: v.co -= top.normal(v.co)[0] * .034
     recalc(h); h.data.flip_normals()
     so = h.modifiers.new("s", "SOLIDIFY"); so.thickness = .012; so.offset = 1; apply_mods(h)

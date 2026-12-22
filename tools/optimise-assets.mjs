@@ -13,10 +13,15 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(
 mkdirSync('public/assets', { recursive: true }); mkdirSync('public/basis', { recursive: true });
 for (const f of ['basis_transcoder.js', 'basis_transcoder.wasm']) copyFileSync(`node_modules/three/examples/jsm/libs/basis/${f}`, `public/basis/${f}`);
 const only = process.argv.slice(2);
+const decode = async b => { const { data, info } = await sharp(Buffer.from(b)).ensureAlpha().raw().toBuffer({ resolveWithObject: true }); return { width: info.width, height: info.height, data: new Uint8Array(data) }; };
+if (!only.length || only.includes('foliage')) {
+  const data = await encodeToKTX2(new Uint8Array(await sharp('blender/textures/foliage.png').png().toBuffer()), { isUASTC: false, qualityLevel: 230, compressionLevel: 2, generateMipmap: true, isPerceptual: true, isSetKTX2SRGBTransferFunc: true, isKTX2File: true, imageDecoder: decode });
+  (await import('node:fs')).writeFileSync('public/assets/foliage.ktx2', data); console.log('foliage.ktx2', (data.length / 1024) | 0, 'KB');
+}
 for (const f of readdirSync('.tmp/raw').filter(f => f.endsWith('.glb') && (!only.length || only.some(o => f.startsWith(o))))) {
   const doc = await io.read(`.tmp/raw/${f}`);
   if (/_lod[12]/.test(f)) for (const t of doc.getRoot().listTextures()) t.dispose();
-  await doc.transform(dedup(), weld(), prune({ keepAttributes: false, keepExtras: true }));
+  await doc.transform(dedup(), weld(), prune({ keepAttributes: !/_lod[12]/.test(f), keepExtras: true }));
   let ktx = false;
   for (const t of doc.getRoot().listTextures()) {
     const slots = listTextureSlots(t).join(), colour = /baseColor|emissive/.test(slots), normal = /normal/i.test(slots);
@@ -26,7 +31,7 @@ for (const f of readdirSync('.tmp/raw').filter(f => f.endsWith('.glb') && (!only
     const data = await encodeToKTX2(new Uint8Array(buf), {
       isUASTC: normal, enableRDO: normal, rdoQualityLevel: 1.5, qualityLevel: 190, compressionLevel: 2, needSupercompression: normal, generateMipmap: true, isNormalMap: normal,
       isPerceptual: colour, isSetKTX2SRGBTransferFunc: colour, isKTX2File: true,
-      imageDecoder: async b => { const { data, info } = await sharp(Buffer.from(b)).ensureAlpha().raw().toBuffer({ resolveWithObject: true }); return { width: info.width, height: info.height, data: new Uint8Array(data) }; },
+      imageDecoder: decode,
     });
     t.setImage(data).setMimeType('image/ktx2'); ktx = true;
   }

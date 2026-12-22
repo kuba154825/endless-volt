@@ -32,6 +32,8 @@ export const U = {
   uSsr: { value: 0 },
   uCar: { value: new THREE.Matrix4() }, // world -> car space
   uIndoor: { value: 0 },
+  /** main camera position in render space; valid in shadow passes too */
+  uEye: { value: new THREE.Vector3() },
 };
 export type SharedUniforms = typeof U;
 
@@ -43,6 +45,7 @@ uniform sampler2D uSky, uNoise, uDetail;
 uniform vec4 uFog, uWind, uCloud, uBiome;
 uniform vec3 uFogTint, uSunDir, uSunCol;
 uniform vec2 uOrg;
+uniform vec3 uEye;
 uniform vec4 uTunA[4], uTunB[4];
 uniform vec3 uPal[4];
 float hash12(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
