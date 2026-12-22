@@ -1,6 +1,6 @@
 import { AUX, MOTOR, PACK, REGEN_DECEL, VEHICLE, type RegenMode } from '../config/vehicle';
 import { Battery } from './battery';
-import { limitTorqueByPower, maxTorque, motorElectric, motorLoss, MAX_OMEGA } from './motor';
+import { limitTorqueByPower, maxTorque, motorLoss, MAX_OMEGA } from './motor';
 
 export interface PowertrainInput {
   throttle: number; // 0..1
@@ -192,12 +192,12 @@ export class Powertrain {
     this.limp = b.soc < 0.05;
     this.empty = b.soc <= 0.0005 || (b.soc < 0.004 && b.dischargeLimit < 2500);
 
-    const motorBrake = wheelSign * Math.min(0, wheelTorque * wheelSign) / m.wheelRadius;
+    const motorBrake = Math.max(0, -wheelTorque * wheelSign) / m.wheelRadius;
     this.out.wheelTorque = wheelTorque;
-    // Friction only covers what the brake *pedal* asked for beyond regen, plus one-pedal hold at standstill.
+    // Regen serves the lift-off demand first, whatever is left over covers the pedal; friction does the rest.
     const pedal = pedalDecel * m.mass;
     const liftPart = lift * gripScale * m.mass;
-    this.out.frictionForce = Math.max(0, pedal - Math.max(0, Math.abs(motorBrake) - liftPart * (regenForce >= brakeForce ? 1 : liftPart / Math.max(1, brakeForce))));
+    this.out.frictionForce = Math.max(0, pedal - Math.max(0, motorBrake - liftPart));
     if (i.regenMode === 'one-pedal' && i.throttle < 0.02 && speed < 2.6) this.out.frictionForce += liftPart * (1 - fade);
     return this.out;
   }
@@ -205,5 +205,3 @@ export class Powertrain {
   /** Electrical power at the terminals right now (W, + = discharge). */
   get batteryPower(): number { return this.battery.voltage * this.battery.current; }
 }
-
-export { motorElectric };

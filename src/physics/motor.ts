@@ -20,11 +20,13 @@ export function maxTorque(omega: number): number {
 export function motorLoss(torque: number, omega: number): number {
   const t = Math.abs(torque), w = Math.abs(omega);
   const fw = Math.max(0, w / FW_OMEGA - 1);
-  const copper = 0.105 * t * t * (1 + 0.9 * fw * fw);
+  const copper = 0.12 * t * t * (1 + 0.9 * fw * fw);
   const iron = 0.62 * w + 0.00052 * w * w;
   const windage = 1.1e-7 * w * w * w;
-  const inverter = MOTOR.inverterFixedLoss * Math.min(1, w / 20 + t / 10) + 6.5 * t + 0.009 * t * w;
-  return copper + iron + windage + inverter;
+  const inverter = MOTOR.inverterFixedLoss * Math.min(1, w / 20 + t / 10) + 8 * t + 0.012 * t * w;
+  // Generating at light load needs extra rotor flux current, so recovery is a little worse than driving.
+  const generating = torque * omega < 0 ? 0.075 * t * w : 0;
+  return copper + iron + windage + inverter + generating;
 }
 
 export function motorEfficiency(torque: number, omega: number): number {
