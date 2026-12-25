@@ -2,6 +2,9 @@
 
 An endless, relaxing drive in a petrol sports car or an electric grand tourer. Opens straight into the car: no menus, no goals, no fail state. Everything runs in the browser on WebGL 2.
 
+![Bridge View](screenshots/bridge.jpg)
+
+
 ```
 npm install
 npm run dev        # http://localhost:5173
